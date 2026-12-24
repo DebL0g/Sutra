@@ -3,9 +3,12 @@
 //! Responsibilities:
 //! - Domain models & multi-emotion blending (`model`)
 //! - End-to-end encrypted vault (`crypto`: `Argon2id` + `XChaCha20-Poly1305`)
-//! - Local SQLite storage + FTS5 full-text search (Milestone 1B)
-//! - Photo-to-ASCII & procedural Sumi-e ASCII scene generation (Milestone 1C–1D)
+//! - Local SQLite storage + `FTS5` full-text search & sync outbox (`storage`)
+//! - Photo-to-high-render Sumi-ink ASCII engine (`ascii_photo`)
+//! - Procedural animated Sumi-e ASCII scene & burn ritual engine (`ascii_scene`)
 
+pub mod ascii_photo;
+pub mod ascii_scene;
 pub mod crypto;
 pub mod model;
 pub mod storage;
