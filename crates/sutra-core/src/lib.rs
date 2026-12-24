@@ -1,10 +1,15 @@
 //! `sutra-core` — Shared local-first journal engine for SUTRA (Windows & Android).
 //!
-//! Responsibilities (built incrementally across Milestones 1–4):
-//! - Local SQLite storage + FTS5 full-text search
-//! - End-to-end encrypted vault (`Argon2id` + `XChaCha20-Poly1305`)
-//! - Local-first delta sync & conflict merging
-//! - Photo-to-ASCII & procedural Sumi-e ASCII scene generation
+//! Responsibilities:
+//! - Domain models & multi-emotion blending (`model`)
+//! - End-to-end encrypted vault (`crypto`: `Argon2id` + `XChaCha20-Poly1305`)
+//! - Local SQLite storage + FTS5 full-text search (Milestone 1B)
+//! - Photo-to-ASCII & procedural Sumi-e ASCII scene generation (Milestone 1C–1D)
+
+pub mod crypto;
+pub mod model;
+
+pub use model::BookTheme;
 
 use serde::{Deserialize, Serialize};
 use sutra_protocol::PROTOCOL_VERSION;
@@ -27,20 +32,6 @@ pub enum SutraError {
 }
 
 pub type SutraResult<T> = Result<T, SutraError>;
-
-/// Paper & binding themes inspired by Edo Japanese and ancient Chinese ink books.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum BookTheme {
-    /// Warm handmade Washi / Xuan rice paper with charcoal Sumi ink and vermilion seals.
-    WashiInk,
-    /// Dark charcoal pages with bone-white & warm amber ink for late-night writing.
-    MidnightObsidian,
-    /// Deep indigo silk cover with cool moonlit paper and slate ink.
-    IndigoSilk,
-    /// Warm bamboo parchment with sepia-brown brushwork.
-    BambooScroll,
-}
 
 /// Diagnostic snapshot returned by `sutra-core` to verify client-to-Rust connectivity.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
