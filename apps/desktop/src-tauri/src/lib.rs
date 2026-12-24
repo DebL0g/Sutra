@@ -1,18 +1,379 @@
 //! Tauri v2 desktop bridge for SUTRA.
-//! Exposes `sutra-core` capabilities to the Svelte 5 / `WebGL2` desktop renderer.
+//! Exposes `sutra-core` local SQLite storage, procedural Sumi-e ASCII rendering,
+//! and frameless floating book window controls to the Svelte 5 / `WebGL2` renderer.
+#![allow(clippy::needless_pass_by_value)]
 
-use sutra_core::{core_status, CoreStatus};
+use chrono::{Duration, NaiveDate, Utc};
+use serde::{Deserialize, Serialize};
+use std::sync::Mutex;
+use sutra_core::{
+    ascii_scene::{render_burn_frame, render_scene_frame, AsciiSceneFrame},
+    core_status,
+    model::{
+        analyze_emotion_blend, Book, BookTheme, CoverFabric, EmotionBlendSummary, EmotionKind,
+        EmotionWeight, HankoStamp, SpreadEntry, SumiSceneKind,
+    },
+    storage::{JournalStore, SearchHit},
+    CoreStatus,
+};
+use sutra_protocol::{BookId, EntryId};
+use tauri::{LogicalSize, Manager, Size, State};
+use uuid::Uuid;
+
+struct AppState {
+    store: Mutex<JournalStore>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum WindowMode {
+    Closed,
+    Open,
+    Shelf,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct CreateBookRequest {
+    title: String,
+    subtitle: String,
+    theme: BookTheme,
+    cover_fabric: CoverFabric,
+    seal_inscription: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct SpreadBundle {
+    entry: SpreadEntry,
+    emotion_summary: EmotionBlendSummary,
+}
+
+fn lock_store<'a>(
+    state: &'a State<'_, AppState>,
+) -> Result<std::sync::MutexGuard<'a, JournalStore>, String> {
+    state
+        .store
+        .lock()
+        .map_err(|_| "internal state lock poisoned".to_string())
+}
+
+fn seed_initial_shelf_if_empty(store: &mut JournalStore) -> Result<(), String> {
+    let existing = store.list_books(true).map_err(|e| e.to_string())?;
+    if !existing.is_empty() {
+        return Ok(());
+    }
+
+    let now = Utc::now();
+    let today = now.date_naive();
+
+    let mut daily = Book::new(
+        "Daily Chronicle",
+        "Ink & Quiet Reflection",
+        BookTheme::WashiInk,
+        CoverFabric::CharcoalSilk,
+    )
+    .map_err(|e| e.to_string())?;
+    daily.seal_inscription = "経".to_string();
+    daily.sort_order = 0;
+    store.upsert_book(&daily).map_err(|e| e.to_string())?;
+
+    let mut dreams = Book::new(
+        "Midnight Dream Scroll",
+        "Nocturnes & Lantern Thoughts",
+        BookTheme::MidnightObsidian,
+        CoverFabric::IndigoCloth,
+    )
+    .map_err(|e| e.to_string())?;
+    dreams.seal_inscription = "夢".to_string();
+    dreams.sort_order = 1;
+    store.upsert_book(&dreams).map_err(|e| e.to_string())?;
+
+    let mut unsent = Book::new(
+        "Unsent Letters",
+        "Things Spoken Only to Paper",
+        BookTheme::BambooScroll,
+        CoverFabric::VermilionBrocade,
+    )
+    .map_err(|e| e.to_string())?;
+    unsent.seal_inscription = "心".to_string();
+    unsent.sort_order = 2;
+    store.upsert_book(&unsent).map_err(|e| e.to_string())?;
+
+    // Seed two starter spreads in Daily Chronicle so page flipping works immediately on first open.
+    let yesterday = today - Duration::days(1);
+    let mut entry1 = SpreadEntry::new(daily.id, yesterday);
+    entry1.title = "First Rain Against the Paper Screen".to_string();
+    entry1.day_narrative = "Brewed roasted hojicha early in the morning and listened to rain gather along the eaves. Spent the afternoon sketching ideas for a quieter way to keep track of time.".to_string();
+    entry1.truth_narrative = "Beneath the surface calm, I noticed how much lighter my chest felt once I stopped rushing the afternoon. Some days don't need an achievement to matter.".to_string();
+    entry1.emotions = vec![
+        EmotionWeight::new(EmotionKind::Melancholy, 55, None).map_err(|e| e.to_string())?,
+        EmotionWeight::new(EmotionKind::Serenity, 72, None).map_err(|e| e.to_string())?,
+    ];
+    entry1.energy_level = Some(58);
+    entry1.calm_level = Some(82);
+    entry1.body_feel = "Warm tea in cold hands, shoulders finally dropping.".to_string();
+    entry1.hanko_stamp = Some(HankoStamp {
+        glyph: "静".to_string(),
+        caption: Some("Stillness".to_string()),
+        stamped_at: now - Duration::days(1),
+    });
+    entry1.tags = vec!["rain".into(), "tea".into(), "quiet".into()];
+    entry1.is_bookmarked = true;
+    store
+        .upsert_entry(&entry1, now)
+        .map_err(|e| e.to_string())?;
+
+    let mut entry2 = SpreadEntry::new(daily.id, today);
+    entry2.title = "Lantern Glow at Dusk".to_string();
+    entry2.day_narrative = "Opened a fresh thread-bound volume today. Walked outside just as dusk settled into deep indigo and the street lamps flickered awake.".to_string();
+    entry2.truth_narrative = "Honestly? A mix of quiet hope and tired determination. Writing both sides down—what happened and how it actually felt—makes the day feel whole.".to_string();
+    entry2.emotions = vec![
+        EmotionWeight::new(EmotionKind::QuietHope, 80, None).map_err(|e| e.to_string())?,
+        EmotionWeight::new(EmotionKind::Gratitude, 64, None).map_err(|e| e.to_string())?,
+        EmotionWeight::new(EmotionKind::Exhaustion, 38, None).map_err(|e| e.to_string())?,
+    ];
+    entry2.energy_level = Some(66);
+    entry2.calm_level = Some(76);
+    entry2.body_feel = "Steady breath, eyes slightly heavy, mind clear.".to_string();
+    entry2.hanko_stamp = Some(HankoStamp {
+        glyph: "灯".to_string(),
+        caption: Some("Lantern".to_string()),
+        stamped_at: now,
+    });
+    entry2.tags = vec!["dusk".into(), "beginning".into()];
+    store
+        .upsert_entry(&entry2, now)
+        .map_err(|e| e.to_string())?;
+
+    // Seed one nocturnal spread in Midnight Dream Scroll.
+    let mut dream_entry = SpreadEntry::new(dreams.id, today);
+    dream_entry.title = "Koi Beneath Thin Ice".to_string();
+    dream_entry.day_narrative = "Dreamed of a silent courtyard pond lit only by red paper lanterns drifting above dark water.".to_string();
+    dream_entry.truth_narrative = "Woke up carrying a strange wonder that lingered for an hour—like remembering a place I have never visited.".to_string();
+    dream_entry.emotions = vec![
+        EmotionWeight::new(EmotionKind::Wonder, 84, None).map_err(|e| e.to_string())?,
+        EmotionWeight::new(EmotionKind::Longing, 45, None).map_err(|e| e.to_string())?,
+    ];
+    dream_entry.energy_level = Some(48);
+    dream_entry.calm_level = Some(88);
+    dream_entry.body_feel = "Weightless, half-awake.".to_string();
+    dream_entry.tags = vec!["dream".into(), "koi".into()];
+    store
+        .upsert_entry(&dream_entry, now)
+        .map_err(|e| e.to_string())?;
+
+    Ok(())
+}
 
 #[tauri::command]
 fn get_core_status() -> CoreStatus {
     core_status()
 }
 
-/// Launches the SUTRA Tauri v2 desktop runtime.
+#[tauri::command]
+fn list_books(state: State<'_, AppState>) -> Result<Vec<Book>, String> {
+    let store = lock_store(&state)?;
+    store.list_books(false).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn create_book(state: State<'_, AppState>, req: CreateBookRequest) -> Result<Book, String> {
+    let mut store = lock_store(&state)?;
+    let existing = store.list_books(true).map_err(|e| e.to_string())?;
+    let mut book = Book::new(req.title, req.subtitle, req.theme, req.cover_fabric)
+        .map_err(|e| e.to_string())?;
+    if let Some(seal) = req.seal_inscription {
+        let trimmed = seal.trim();
+        if !trimmed.is_empty() {
+            book.seal_inscription = trimmed.chars().take(2).collect();
+        }
+    }
+    book.sort_order = i32::try_from(existing.len()).unwrap_or(0);
+    store.upsert_book(&book).map_err(|e| e.to_string())?;
+
+    // Give every newly bound book a welcoming blank spread for today.
+    let today = Utc::now().date_naive();
+    let starter = SpreadEntry::new(book.id, today);
+    store
+        .upsert_entry(&starter, Utc::now())
+        .map_err(|e| e.to_string())?;
+    Ok(book)
+}
+
+#[tauri::command]
+fn update_book_theme(
+    state: State<'_, AppState>,
+    book_id: String,
+    theme: BookTheme,
+) -> Result<Book, String> {
+    let mut store = lock_store(&state)?;
+    let uuid = Uuid::parse_str(&book_id).map_err(|e| e.to_string())?;
+    let mut book = store
+        .get_book(BookId(uuid))
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "book not found".to_string())?;
+    book.theme = theme;
+    book.updated_at = Utc::now();
+    store.upsert_book(&book).map_err(|e| e.to_string())?;
+    Ok(book)
+}
+
+#[tauri::command]
+fn list_entries_for_book(
+    state: State<'_, AppState>,
+    book_id: String,
+) -> Result<Vec<SpreadBundle>, String> {
+    let store = lock_store(&state)?;
+    let uuid = Uuid::parse_str(&book_id).map_err(|e| e.to_string())?;
+    let entries = store
+        .list_entries_for_book(BookId(uuid), Utc::now())
+        .map_err(|e| e.to_string())?;
+    Ok(entries
+        .into_iter()
+        .map(|entry| {
+            let emotion_summary = analyze_emotion_blend(&entry.emotions);
+            SpreadBundle {
+                entry,
+                emotion_summary,
+            }
+        })
+        .collect())
+}
+
+#[tauri::command]
+fn create_spread_entry(
+    state: State<'_, AppState>,
+    book_id: String,
+    entry_date: Option<String>,
+) -> Result<SpreadBundle, String> {
+    let mut store = lock_store(&state)?;
+    let uuid = Uuid::parse_str(&book_id).map_err(|e| e.to_string())?;
+    let date = match entry_date {
+        Some(raw) => NaiveDate::parse_from_str(&raw, "%Y-%m-%d").map_err(|e| e.to_string())?,
+        None => Utc::now().date_naive(),
+    };
+    let entry = SpreadEntry::new(BookId(uuid), date);
+    store
+        .upsert_entry(&entry, Utc::now())
+        .map_err(|e| e.to_string())?;
+    let emotion_summary = analyze_emotion_blend(&entry.emotions);
+    Ok(SpreadBundle {
+        entry,
+        emotion_summary,
+    })
+}
+
+#[tauri::command]
+fn save_spread_entry(
+    state: State<'_, AppState>,
+    mut entry: SpreadEntry,
+) -> Result<SpreadBundle, String> {
+    let mut store = lock_store(&state)?;
+    let now = Utc::now();
+    entry.updated_at = now;
+    entry.version = entry.version.saturating_add(1);
+    store.upsert_entry(&entry, now).map_err(|e| e.to_string())?;
+    let emotion_summary = analyze_emotion_blend(&entry.emotions);
+    Ok(SpreadBundle {
+        entry,
+        emotion_summary,
+    })
+}
+
+#[tauri::command]
+fn toggle_entry_bookmark(
+    state: State<'_, AppState>,
+    entry_id: String,
+    bookmarked: bool,
+) -> Result<bool, String> {
+    let mut store = lock_store(&state)?;
+    let uuid = Uuid::parse_str(&entry_id).map_err(|e| e.to_string())?;
+    store
+        .set_bookmark(EntryId(uuid), bookmarked)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn search_entries(
+    state: State<'_, AppState>,
+    query: String,
+    book_id: Option<String>,
+) -> Result<Vec<SearchHit>, String> {
+    let store = lock_store(&state)?;
+    let book_filter = match book_id {
+        Some(raw) => Some(BookId(Uuid::parse_str(&raw).map_err(|e| e.to_string())?)),
+        None => None,
+    };
+    store
+        .search_entries(&query, book_filter, 25, Utc::now())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn render_sumi_scene(
+    scene: SumiSceneKind,
+    width: usize,
+    height: usize,
+    frame: u64,
+    intensity: f32,
+) -> AsciiSceneFrame {
+    render_scene_frame(scene, width, height, frame, intensity)
+}
+
+#[tauri::command]
+fn render_burn_ritual(width: usize, height: usize, progress: f32, seed: u64) -> AsciiSceneFrame {
+    render_burn_frame(width, height, progress, seed)
+}
+
+#[tauri::command]
+fn set_book_window_mode(window: tauri::WebviewWindow, mode: WindowMode) -> Result<(), String> {
+    let (w, h) = match mode {
+        WindowMode::Closed => (540.0, 700.0),
+        WindowMode::Open => (1220.0, 780.0),
+        WindowMode::Shelf => (1020.0, 700.0),
+    };
+    window
+        .set_size(Size::Logical(LogicalSize::new(w, h)))
+        .map_err(|e| e.to_string())?;
+    let _ = window.center();
+    Ok(())
+}
+
+/// Launches the SUTRA Tauri v2 desktop runtime with a persistent local SQLite store.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![get_core_status])
+        .setup(|app| {
+            let data_dir = app
+                .path()
+                .app_data_dir()
+                .unwrap_or_else(|_| std::env::temp_dir().join("sutra"));
+            let _ = std::fs::create_dir_all(&data_dir);
+            let db_path = data_dir.join("sutra.db");
+
+            let mut store = JournalStore::open(&db_path)
+                .or_else(|_| JournalStore::open_in_memory())
+                .expect("initialize SUTRA SQLite store");
+            let _ = seed_initial_shelf_if_empty(&mut store);
+
+            app.manage(AppState {
+                store: Mutex::new(store),
+            });
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_core_status,
+            list_books,
+            create_book,
+            update_book_theme,
+            list_entries_for_book,
+            create_spread_entry,
+            save_spread_entry,
+            toggle_entry_bookmark,
+            search_entries,
+            render_sumi_scene,
+            render_burn_ritual,
+            set_book_window_mode
+        ])
         .run(tauri::generate_context!())
         .expect("error while running SUTRA desktop application");
 }
@@ -26,5 +387,32 @@ mod tests {
         let status = get_core_status();
         assert_eq!(status.app_name, "SUTRA");
         assert_eq!(status.available_themes.len(), 4);
+    }
+
+    #[test]
+    fn initial_shelf_seeding_creates_three_books_and_starter_spreads() {
+        let mut store = JournalStore::open_in_memory().expect("in-memory store");
+        seed_initial_shelf_if_empty(&mut store).expect("seed shelf");
+        // Calling twice is idempotent
+        seed_initial_shelf_if_empty(&mut store).expect("idempotent seed");
+
+        let books = store.list_books(false).expect("list books");
+        assert_eq!(books.len(), 3);
+        assert_eq!(books[0].title, "Daily Chronicle");
+        assert_eq!(books[1].title, "Midnight Dream Scroll");
+        assert_eq!(books[2].title, "Unsent Letters");
+
+        let entries = store
+            .list_entries_for_book(books[0].id, Utc::now())
+            .expect("list spreads");
+        assert_eq!(entries.len(), 2);
+    }
+
+    #[test]
+    fn scene_command_returns_valid_sumi_frame() {
+        let frame = render_sumi_scene(SumiSceneKind::TempleLantern, 44, 12, 4, 0.7);
+        assert_eq!(frame.width, 44);
+        assert_eq!(frame.height, 12);
+        assert_eq!(frame.lines.len(), 12);
     }
 }

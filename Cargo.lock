@@ -3178,9 +3178,13 @@ dependencies = [
 name = "sutra-desktop"
 version = "0.1.0"
 dependencies = [
+ "chrono",
+ "serde",
  "sutra-core",
+ "sutra-protocol",
  "tauri",
  "tauri-build",
+ "uuid",
 ]
 
 [[package]]

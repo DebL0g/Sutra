@@ -16,7 +16,11 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 sutra-core.workspace = true
+sutra-protocol.workspace = true
 tauri = { version = "2", features = [] }
+serde.workspace = true
+chrono.workspace = true
+uuid.workspace = true
 
 [lints]
 workspace = true
