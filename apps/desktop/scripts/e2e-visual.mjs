@@ -38,21 +38,42 @@ async function waitForServer(url, timeoutMs = 15000) {
   throw new Error(`Timed out waiting for preview server at ${url}`);
 }
 
-async function assertCanvasRendered(page, selector) {
-  const nonEmptyPixels = await page.evaluate((sel) => {
+async function assertWebGlAsciiRendered(page, selector) {
+  const stats = await page.evaluate((sel) => {
     const canvas = document.querySelector(sel);
-    if (!canvas || !(canvas instanceof HTMLCanvasElement)) return 0;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return 0;
-    const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
-    let count = 0;
-    for (let i = 3; i < data.length; i += 4) {
-      if (data[i] > 16) count++;
+    if (!canvas || !(canvas instanceof HTMLCanvasElement)) {
+      return { ok: false, reason: 'canvas not found' };
     }
-    return count;
+    const gl = canvas.getContext('webgl2');
+    if (!gl) {
+      return { ok: false, reason: 'webgl2 context missing' };
+    }
+    const w = canvas.width;
+    const h = canvas.height;
+    const pixels = new Uint8Array(w * h * 4);
+    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+
+    // Measure color variance across pixels so we verify real high-render ASCII strokes drew
+    let minLuma = 255;
+    let maxLuma = 0;
+    let distinctBuckets = new Set();
+    for (let i = 0; i < pixels.length; i += 16) {
+      const luma = Math.round(0.2126 * pixels[i] + 0.7152 * pixels[i + 1] + 0.0722 * pixels[i + 2]);
+      if (luma < minLuma) minLuma = luma;
+      if (luma > maxLuma) maxLuma = luma;
+      distinctBuckets.add(Math.floor(luma / 16));
+    }
+    return {
+      ok: maxLuma - minLuma > 35 && distinctBuckets.size >= 4,
+      width: w,
+      height: h,
+      contrastSpan: maxLuma - minLuma,
+      buckets: distinctBuckets.size,
+    };
   }, selector);
-  if (nonEmptyPixels < 80) {
-    throw new Error(`Expected GPU Sumi-e ASCII canvas (${selector}) to draw visible ink pixels, got ${nonEmptyPixels}`);
+
+  if (!stats.ok) {
+    throw new Error(`WebGL2 ASCII canvas check failed for ${selector}: ${JSON.stringify(stats)}`);
   }
 }
 
@@ -76,6 +97,7 @@ async function main() {
     browser = await chromium.launch({
       executablePath: findBrowser(),
       headless: true,
+      args: ['--enable-webgl', '--use-gl=angle', '--enable-unsafe-swiftshader'],
     });
 
     const context = await browser.newContext({
@@ -91,62 +113,79 @@ async function main() {
 
     await page.goto(url, { waitUntil: 'networkidle' });
 
-    // Give the floating transparent book a subtle dark tatami/wood desk backdrop for screenshot contrast.
+    // Subtle dark cedar/tatami backdrop so the floating transparent Edo book silhouette reads cleanly.
     await page.addStyleTag({
-      content: `html, body { background: radial-gradient(circle at 50% 35%, #2c241d 0%, #15110e 100%) !important; }`,
+      content: `html, body { background: radial-gradient(circle at 50% 35%, #2a211a 0%, #110d0a 100%) !important; }`,
     });
 
-    // 1. Verify Closed Silk-Bound Cover + live GPU Sumi-e ASCII cover canvas
+    // 1. Sculpted Closed Silk-Bound Cover + WebGL2 High-Render ASCII Engraving
     await page.waitForSelector('h1:has-text("Daily Chronicle")');
-    await page.waitForTimeout(350);
-    await assertCanvasRendered(page, '.cover-ascii-box canvas');
+    await page.waitForTimeout(450);
+    await assertWebGlAsciiRendered(page, '.engraving-plate canvas');
     await page.screenshot({ path: path.join(OUT_DIR, '01-closed-cover.png') });
     console.log('✓ Captured 01-closed-cover.png');
 
-    // 2. Open the book -> resize viewport to Desktop Open Spread dimensions
-    await page.click('button:has-text("Unclasp & Open")');
+    // 2. Open Cover -> Sculpted 2-Page Washi Ink Spread (Temple Lantern WebGL2 ASCII)
+    await page.click('button[aria-label="Unclasp & Open"]');
     await page.waitForSelector('[aria-label="Left Page: The Day"]', { timeout: 3000 });
-    await page.setViewportSize({ width: 1240, height: 790 });
-    await page.waitForTimeout(450);
-    await assertCanvasRendered(page, '.ascii-scene-panel canvas');
+    await page.setViewportSize({ width: 1260, height: 800 });
+    await page.waitForTimeout(550);
+    await assertWebGlAsciiRendered(page, '.sumi-painting-frame canvas');
     await page.screenshot({ path: path.join(OUT_DIR, '02-open-spread-washi.png') });
     console.log('✓ Captured 02-open-spread-washi.png');
 
-    // 3. Flip backward to the previous spread (Rain / Mist Mountains)
-    await page.click('button[aria-label="Flip to previous spread"]');
-    await page.waitForTimeout(480);
+    // 3. Mid-Flip 60fps Curved Page-Curl Physics Capture (interactive drag halfway!)
+    const spreadBox = await page.locator('.curved-spread').boundingBox();
+    if (!spreadBox) throw new Error('Spread bounding box unavailable');
+    await page.mouse.move(spreadBox.x + 12, spreadBox.y + spreadBox.height * 0.55);
+    await page.mouse.down();
+    await page.mouse.move(spreadBox.x + spreadBox.width * 0.44, spreadBox.y + spreadBox.height * 0.52, {
+      steps: 10,
+    });
+    await page.waitForTimeout(120);
+    await page.screenshot({ path: path.join(OUT_DIR, '03-mid-page-curl.png') });
+    console.log('✓ Captured 03-mid-page-curl.png');
+    await page.mouse.up();
+    await page.waitForTimeout(550);
+
+    // 4. Flipped Spread — Mist Mountains & 5-Tier Pagoda High-Render ASCII
     const prevTitle = await page.inputValue('input[aria-label="Spread title"]');
     if (prevTitle !== 'First Rain Against the Paper Screen') {
-      throw new Error(`Expected flipped spread title, got "${prevTitle}"`);
+      throw new Error(`Expected flipped spread title after drag-curl, got "${prevTitle}"`);
     }
-    await assertCanvasRendered(page, '.ascii-scene-panel canvas');
-    await page.screenshot({ path: path.join(OUT_DIR, '03-flipped-spread-rain.png') });
-    console.log('✓ Captured 03-flipped-spread-rain.png');
+    await assertWebGlAsciiRendered(page, '.sumi-painting-frame canvas');
+    await page.screenshot({ path: path.join(OUT_DIR, '04-flipped-pagoda-washi.png') });
+    console.log('✓ Captured 04-flipped-pagoda-washi.png');
 
-    // 4. Switch Theme to Midnight Obsidian via Theme edge tab & return to Spread
-    await page.click('button.edge-tab:has-text("Theme")');
-    await page.click('button.theme-card:has-text("Midnight Obsidian")');
-    await page.click('button.scene-chip:has-text("Temple Lantern")');
-    await page.waitForTimeout(250);
-    await page.click('button.edge-tab:has-text("Spread")');
-    await page.waitForTimeout(400);
-    await assertCanvasRendered(page, '.ascii-scene-panel canvas');
-    await page.screenshot({ path: path.join(OUT_DIR, '04-midnight-obsidian.png') });
-    console.log('✓ Captured 04-midnight-obsidian.png');
+    // 5. Midnight Obsidian Theme + Temple Lantern / Koi Gallery Preview
+    await page.click('button.washi-slip:has-text("Theme")');
+    await page.click('button.theme-swatch:has-text("Midnight Obsidian")');
+    await page.click('button.scene-btn:has-text("Koi Ripples")');
+    await page.waitForTimeout(350);
+    await assertWebGlAsciiRendered(page, '.gallery-preview canvas');
+    await page.screenshot({ path: path.join(OUT_DIR, '05-obsidian-gallery-koi.png') });
+    console.log('✓ Captured 05-obsidian-gallery-koi.png');
 
-    // 5. Open Wooden Bookshelf & verify all 3 seeded volumes
-    await page.click('button.edge-tab:has-text("Shelf")');
+    await page.click('button.scene-btn:has-text("Mist Mountains")');
+    await page.click('button.washi-slip:has-text("Spread")');
+    await page.waitForTimeout(450);
+    await assertWebGlAsciiRendered(page, '.sumi-painting-frame canvas');
+    await page.screenshot({ path: path.join(OUT_DIR, '06-obsidian-pagoda-spread.png') });
+    console.log('✓ Captured 06-obsidian-pagoda-spread.png');
+
+    // 6. Cedar Wooden Library Shelf
+    await page.click('button.washi-slip:has-text("Shelf")');
     await page.setViewportSize({ width: 1040, height: 720 });
     await page.waitForSelector('h1:has-text("SUTRA Library")');
-    await page.waitForTimeout(300);
-    await page.screenshot({ path: path.join(OUT_DIR, '05-wooden-bookshelf.png') });
-    console.log('✓ Captured 05-wooden-bookshelf.png');
+    await page.waitForTimeout(350);
+    await page.screenshot({ path: path.join(OUT_DIR, '07-wooden-bookshelf.png') });
+    console.log('✓ Captured 07-wooden-bookshelf.png');
 
     if (errors.length > 0) {
       throw new Error(`Console/page errors detected:\n${errors.join('\n')}`);
     }
 
-    console.log('ALL PLAYWRIGHT E2E & VISUAL ASSERTIONS PASSED.');
+    console.log('ALL PLAYWRIGHT WEBGL2 E2E & VISUAL ASSERTIONS PASSED.');
   } finally {
     if (browser) await browser.close();
     previewProc.kill();
