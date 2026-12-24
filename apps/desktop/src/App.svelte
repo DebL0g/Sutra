@@ -1,157 +1,207 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
-  import { FALLBACK_STATUS, fetchCoreStatus, type CoreStatus } from './lib/bridge';
+  import { onDestroy, onMount } from 'svelte';
+  import BookshelfView from './components/BookshelfView.svelte';
+  import ClosedBookCover from './components/ClosedBookCover.svelte';
+  import OpenBookSpread from './components/OpenBookSpread.svelte';
+  import {
+    closeWindow,
+    createBook,
+    createSpreadEntry,
+    listBooks,
+    listEntriesForBook,
+    minimizeWindow,
+    saveSpreadEntry,
+    searchEntries,
+    setBookWindowMode,
+    toggleEntryBookmark,
+    updateBookTheme,
+    type Book,
+    type BookTheme,
+    type CreateBookRequest,
+    type SearchHit,
+    type SpreadBundle,
+    type SpreadEntry,
+    type SumiSceneKind,
+    type WindowMode,
+  } from './lib/bridge';
 
-  let status = $state<CoreStatus>(FALLBACK_STATUS);
-  let loaded = $state(false);
+  let mode = $state<WindowMode>('closed');
+  let openingCover = $state(false);
+  let books = $state<Book[]>([]);
+  let activeBookId = $state<string | null>(null);
+  let spreads = $state<SpreadBundle[]>([]);
+  let currentSpreadIndex = $state(0);
+  let saveStatus = $state<'saved' | 'saving' | 'dirty'>('saved');
 
-  const coverAscii = [
-    '        .  *    .      *      .   ',
-    '    .     /\\       /\\    .       ',
-    '        _/  \\_   _/  \\_    *     ',
-    '   ~ ~ /  ..  \\_/  ..  \\ ~ ~ ~   ',
-    '  ====/________________\\=======  ',
-    '      ~  ~   ~~~   ~  ~    ~     ',
-  ].join('\n');
+  let saveTimer: ReturnType<typeof setTimeout> | null = null;
+  let openTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const activeBook = $derived(books.find((b) => b.id === activeBookId) ?? books[0] ?? null);
+  const coverScene = $derived<SumiSceneKind>(
+    spreads[spreads.length - 1]?.emotion_summary.scene ?? 'mist_mountains',
+  );
+
+  async function loadBookSpreads(bookId: string) {
+    let loaded = await listEntriesForBook(bookId);
+    if (loaded.length === 0) {
+      const created = await createSpreadEntry(bookId);
+      loaded = [created];
+    }
+    spreads = loaded;
+    currentSpreadIndex = Math.max(0, loaded.length - 1);
+  }
 
   onMount(async () => {
-    status = await fetchCoreStatus();
-    loaded = true;
+    const loadedBooks = await listBooks();
+    books = loadedBooks;
+    if (loadedBooks.length > 0) {
+      activeBookId = loadedBooks[0].id;
+      await loadBookSpreads(loadedBooks[0].id);
+    }
   });
+
+  onDestroy(() => {
+    if (saveTimer !== null) clearTimeout(saveTimer);
+    if (openTimer !== null) clearTimeout(openTimer);
+  });
+
+  function handleOpenBook() {
+    if (openingCover) return;
+    openingCover = true;
+    openTimer = setTimeout(async () => {
+      mode = 'open';
+      openingCover = false;
+      openTimer = null;
+      await setBookWindowMode('open');
+    }, 520);
+  }
+
+  async function handleCloseCover() {
+    mode = 'closed';
+    await setBookWindowMode('closed');
+  }
+
+  async function handleOpenShelf() {
+    mode = 'shelf';
+    await setBookWindowMode('shelf');
+  }
+
+  async function handleSelectBook(book: Book, openImmediately: boolean) {
+    activeBookId = book.id;
+    await loadBookSpreads(book.id);
+    if (openImmediately) {
+      mode = 'open';
+      await setBookWindowMode('open');
+    } else {
+      mode = 'closed';
+      await setBookWindowMode('closed');
+    }
+  }
+
+  async function handleCreateBook(req: CreateBookRequest) {
+    const created = await createBook(req);
+    books = [...books, created];
+    activeBookId = created.id;
+    await loadBookSpreads(created.id);
+    mode = 'closed';
+    await setBookWindowMode('closed');
+  }
+
+  function handleUpdateEntry(updated: SpreadEntry) {
+    spreads = spreads.map((bundle) =>
+      bundle.entry.id === updated.id ? { ...bundle, entry: updated } : bundle,
+    );
+    saveStatus = 'dirty';
+
+    if (saveTimer !== null) {
+      clearTimeout(saveTimer);
+    }
+    saveTimer = setTimeout(async () => {
+      saveStatus = 'saving';
+      try {
+        const persisted = await saveSpreadEntry(updated);
+        spreads = spreads.map((b) => (b.entry.id === persisted.entry.id ? persisted : b));
+        saveStatus = 'saved';
+      } catch {
+        saveStatus = 'dirty';
+      }
+    }, 320);
+  }
+
+  async function handleNewSpread() {
+    if (!activeBook) return;
+    const created = await createSpreadEntry(activeBook.id);
+    spreads = [...spreads, created];
+    currentSpreadIndex = spreads.length - 1;
+  }
+
+  async function handleToggleBookmark(entryId: string, bookmarked: boolean) {
+    await toggleEntryBookmark(entryId, bookmarked);
+    spreads = spreads.map((bundle) =>
+      bundle.entry.id === entryId
+        ? { ...bundle, entry: { ...bundle.entry, is_bookmarked: bookmarked } }
+        : bundle,
+    );
+  }
+
+  async function handleSearch(query: string): Promise<SearchHit[]> {
+    if (!activeBook) return [];
+    return searchEntries(query, activeBook.id);
+  }
+
+  async function handleChangeTheme(theme: BookTheme) {
+    if (!activeBook) return;
+    const updated = await updateBookTheme(activeBook.id, theme);
+    books = books.map((b) => (b.id === updated.id ? updated : b));
+  }
 </script>
 
-<main class="desk">
-  <section class="book-cover" data-tauri-drag-region aria-label="SUTRA Journal Cover">
-    <div class="silk-spine" aria-hidden="true">
-      <span class="stitch"></span>
-      <span class="stitch"></span>
-      <span class="stitch"></span>
-      <span class="stitch"></span>
-    </div>
-
-    <div class="cover-face">
-      <div class="hanko-seal" title="SUTRA Seal">経</div>
-
-      <header class="title-plaque">
-        <h1>{status.app_name}</h1>
-        <p class="subtitle">सूत्र · Silk-Bound Ink Journal</p>
-      </header>
-
-      <pre class="ascii-engraving" aria-label="Sumi-e mountain ASCII engraving">{coverAscii}</pre>
-
-      <footer class="engine-meta">
-        <span>Core v{status.core_version}</span>
-        <span>Protocol v{status.protocol_version}</span>
-        <span>{loaded ? 'Ready' : 'Awakening...'}</span>
-      </footer>
-    </div>
-  </section>
+<main class="sutra-root" data-mode={mode}>
+  {#if mode === 'shelf'}
+    <BookshelfView
+      {books}
+      {activeBookId}
+      onSelectBook={handleSelectBook}
+      onCreateBook={handleCreateBook}
+      onMinimize={() => void minimizeWindow()}
+      onClose={() => void closeWindow()}
+    />
+  {:else if mode === 'open' && activeBook}
+    <OpenBookSpread
+      book={activeBook}
+      {spreads}
+      currentIndex={currentSpreadIndex}
+      {saveStatus}
+      onSelectIndex={(idx) => (currentSpreadIndex = idx)}
+      onUpdateEntry={handleUpdateEntry}
+      onNewSpread={() => void handleNewSpread()}
+      onToggleBookmark={(id, mark) => void handleToggleBookmark(id, mark)}
+      onSearch={handleSearch}
+      onChangeTheme={(theme) => void handleChangeTheme(theme)}
+      onCloseCover={() => void handleCloseCover()}
+      onOpenShelf={() => void handleOpenShelf()}
+      onMinimize={() => void minimizeWindow()}
+      onCloseWindow={() => void closeWindow()}
+    />
+  {:else if activeBook}
+    <ClosedBookCover
+      book={activeBook}
+      entryCount={spreads.length}
+      {coverScene}
+      opening={openingCover}
+      onOpen={handleOpenBook}
+      onOpenShelf={() => void handleOpenShelf()}
+      onMinimize={() => void minimizeWindow()}
+      onClose={() => void closeWindow()}
+    />
+  {/if}
 </main>
 
 <style>
-  .desk {
+  .sutra-root {
     width: 100%;
     height: 100%;
-    display: grid;
-    place-items: center;
-    padding: 24px;
-  }
-
-  .book-cover {
-    position: relative;
-    display: grid;
-    grid-template-columns: 44px 1fr;
-    width: min(460px, 100%);
-    height: min(620px, 100%);
-    background: linear-gradient(145deg, #2d2824 0%, #1c1815 100%);
-    border-radius: 4px 14px 14px 4px;
-    box-shadow:
-      0 24px 48px rgba(10, 8, 6, 0.5),
-      inset 0 0 0 1px rgba(194, 155, 89, 0.25);
+    background: transparent;
     overflow: hidden;
-  }
-
-  .silk-spine {
-    background: #171412;
-    border-right: 1px solid rgba(194, 155, 89, 0.28);
-    display: flex;
-    flex-direction: column;
-    justify-content: space-evenly;
-    align-items: center;
-    padding: 40px 0;
-  }
-
-  .stitch {
-    width: 24px;
-    height: 2px;
-    background: var(--gold-thread);
-    opacity: 0.85;
-    box-shadow: 0 0 6px rgba(194, 155, 89, 0.35);
-  }
-
-  .cover-face {
-    padding: 36px 32px;
-    display: flex;
-    flex-direction: column;
-    justify-content: space-between;
-    align-items: center;
-    color: var(--washi-bg);
-  }
-
-  .hanko-seal {
-    align-self: flex-end;
-    width: 44px;
-    height: 44px;
-    border: 2px solid var(--vermilion-seal);
-    color: var(--vermilion-seal);
-    background: rgba(181, 50, 42, 0.1);
-    display: grid;
-    place-items: center;
-    font-size: 1.35rem;
-    font-weight: 700;
-    border-radius: 3px;
-  }
-
-  .title-plaque {
-    text-align: center;
-    padding: 18px 28px;
-    background: var(--washi-bg);
-    color: var(--sumi-ink);
-    border: 1px solid var(--washi-edge);
-    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.25);
-  }
-
-  h1 {
-    margin: 0;
-    letter-spacing: 0.28em;
-    font-size: 1.85rem;
-    text-indent: 0.28em;
-  }
-
-  .subtitle {
-    margin: 6px 0 0;
-    font-size: 0.8rem;
-    color: var(--sumi-muted);
-    letter-spacing: 0.08em;
-  }
-
-  .ascii-engraving {
-    margin: 0;
-    font-family: var(--font-mono);
-    font-size: 0.82rem;
-    line-height: 1.35;
-    color: rgba(244, 236, 224, 0.78);
-    text-align: center;
-  }
-
-  .engine-meta {
-    width: 100%;
-    display: flex;
-    justify-content: space-between;
-    font-family: var(--font-mono);
-    font-size: 0.7rem;
-    color: rgba(244, 236, 224, 0.55);
-    border-top: 1px solid rgba(194, 155, 89, 0.2);
-    padding-top: 12px;
   }
 </style>

@@ -1,12 +1,12 @@
 :root {
-  --washi-bg: #f4ece0;
-  --washi-edge: #e2d4be;
-  --sumi-ink: #1e1a17;
-  --sumi-muted: #5c5147;
+  --washi-bg: #f5ede0;
+  --washi-edge: #e6d7bf;
+  --sumi-ink: #1d1814;
+  --sumi-muted: #66584a;
   --vermilion-seal: #b5322a;
-  --silk-binding: #262220;
-  --gold-thread: #c29b59;
-  --font-serif: 'Georgia', 'Noto Serif', 'Times New Roman', serif;
+  --silk-binding: #25211e;
+  --gold-thread: #c9a35d;
+  --font-serif: 'Georgia', 'Palatino Linotype', 'Noto Serif', 'Times New Roman', serif;
   --font-mono: 'Cascadia Mono', 'JetBrains Mono', 'Consolas', monospace;
 }
 
@@ -26,4 +26,5 @@ body,
   font-family: var(--font-serif);
   overflow: hidden;
   user-select: none;
+  -webkit-font-smoothing: antialiased;
 }
