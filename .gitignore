@@ -7,6 +7,7 @@ node_modules/
 apps/desktop/dist/
 apps/desktop/.vite/
 apps/desktop/coverage/
+apps/desktop/.e2e-screenshots/
 
 # Local databases & secrets
 *.db
