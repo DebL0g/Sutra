@@ -32,6 +32,7 @@ zeroize = { version = "1.8", features = ["derive"] }
 base64 = "0.22"
 sha2 = "0.10"
 rand = "0.8"
+rusqlite = { version = "0.32", features = ["bundled"] }
 
 [workspace.lints.rust]
 unsafe_code = "warn"
