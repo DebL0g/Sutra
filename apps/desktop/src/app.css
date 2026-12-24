@@ -1,0 +1,29 @@
+:root {
+  --washi-bg: #f4ece0;
+  --washi-edge: #e2d4be;
+  --sumi-ink: #1e1a17;
+  --sumi-muted: #5c5147;
+  --vermilion-seal: #b5322a;
+  --silk-binding: #262220;
+  --gold-thread: #c29b59;
+  --font-serif: 'Georgia', 'Noto Serif', 'Times New Roman', serif;
+  --font-mono: 'Cascadia Mono', 'JetBrains Mono', 'Consolas', monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--sumi-ink);
+  font-family: var(--font-serif);
+  overflow: hidden;
+  user-select: none;
+}

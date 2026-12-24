@@ -1,0 +1,29 @@
+# Rust
+/target
+**/*.rs.bk
+
+# Node / Frontend
+node_modules/
+apps/desktop/dist/
+apps/desktop/.vite/
+apps/desktop/coverage/
+
+# Local databases & secrets
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+.env
+.env.local
+.env.*.local
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/settings.json
+.idea/
+
+# Flutter (Stage 2)
+apps/mobile/.dart_tool/
+apps/mobile/build/
