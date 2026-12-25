@@ -7,15 +7,15 @@ import {
   themeCssVars,
 } from './themes';
 
-describe('Rough burnt-edge Edo paper palettes, charred cloth covers, and Sumi-e catalog', () => {
-  it('defines four aged smoke-singed paper palettes with zero developer dark mode', () => {
+describe('SUTRA 3D soft Washi & traveler parchment palettes, woven cloth covers, and Sumi-e catalog', () => {
+  it('defines four soft daylight/candlelit paper palettes with zero harsh dark mode', () => {
     expect(Object.keys(BOOK_THEMES)).toHaveLength(4);
     expect(Object.keys(COVER_FABRICS)).toHaveLength(5);
     expect(Object.keys(SCENE_CATALOG)).toHaveLength(6);
     for (const theme of Object.values(BOOK_THEMES)) {
       expect(theme.isDark).toBe(false);
     }
-    expect(BOOK_THEMES.washi_ink.name).toBe('Singed Kōzo');
+    expect(BOOK_THEMES.washi_ink.name).toBe('Warm Kōzo Washi');
     expect(BOOK_THEMES.midnight_obsidian.name).toBe('Andon Oil-Lamp');
   });
 
@@ -29,7 +29,7 @@ describe('Rough burnt-edge Edo paper palettes, charred cloth covers, and Sumi-e 
     );
   });
 
-  it('generates CSS custom properties string containing burnt paper, ink, and page-stack tokens', () => {
+  it('generates CSS custom properties string containing soft paper, ink, and page-stack tokens', () => {
     const vars = themeCssVars(BOOK_THEMES.washi_ink);
     expect(vars).toContain('--paper-base:');
     expect(vars).toContain('--ink-primary:');
