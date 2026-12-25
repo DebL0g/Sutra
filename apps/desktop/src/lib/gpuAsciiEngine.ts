@@ -283,15 +283,17 @@ void main() {
   inkColor = mix(inkColor, u_inkDeep, smoothstep(0.52, 0.88, density));
   inkColor = mix(inkColor, u_vermilion, smoothstep(0.18, 0.65, redW) * 0.92);
 
-  // Subtle paper laid grain baked directly into opaque shader (zero GPU alpha/multiply readback!)
-  float laid = sin(v_uv.y * 280.0) * 0.008;
-  float fiber = (hash21(floor(v_uv * 420.0)) - 0.5) * 0.022;
-  vec3 paperBg = clamp(u_paperColor + vec3(laid + fiber, laid + fiber * 0.9, laid + fiber * 0.75), 0.0, 1.0);
+  // Rough smoke-singed paper grain & scorched edge vignette baked directly into opaque shader!
+  float laid = sin(v_uv.y * 280.0) * 0.01;
+  float fiber = (hash21(floor(v_uv * 380.0)) - 0.5) * 0.036;
+  float edgeDist = min(min(v_uv.x, 1.0 - v_uv.x), min(v_uv.y, 1.0 - v_uv.y));
+  float scorch = smoothstep(0.16, 0.0, edgeDist) * (0.14 + fbm(v_uv * 9.0) * 0.14);
+  vec3 paperBg = clamp(u_paperColor - vec3(scorch, scorch * 1.08, scorch * 1.24) + vec3(laid + fiber, laid + fiber * 0.9, laid + fiber * 0.72), 0.0, 1.0);
 
-  // Delicate ink wash undertone + crisp glyph ink blended straight onto warm paper
-  float washAlpha = smoothstep(0.08, 0.95, density) * 0.16;
-  float strokeAlpha = glyphAlpha * smoothstep(0.04, 0.15, density) * (0.58 + density * 0.42);
-  float finalAlpha = clamp(max(washAlpha, strokeAlpha), 0.0, 0.97);
+  // Heavy raw pine-soot woodblock ink contrast + crisp high-render glyphs
+  float washAlpha = smoothstep(0.06, 0.92, density) * 0.2;
+  float strokeAlpha = glyphAlpha * smoothstep(0.03, 0.13, density) * (0.68 + density * 0.32);
+  float finalAlpha = clamp(max(washAlpha, strokeAlpha), 0.0, 0.98);
 
   vec3 composed = mix(paperBg, inkColor, finalAlpha);
   outColor = vec4(composed, 1.0);

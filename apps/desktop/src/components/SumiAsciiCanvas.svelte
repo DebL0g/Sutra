@@ -36,8 +36,8 @@
   let lastFrameMs = 0;
   let active = false;
 
-  // 20fps woodblock-cinematic pacing keeps GPU free for locked 60fps UI & page-curl physics
-  const FRAME_INTERVAL_MS = 50;
+  // 14fps raw woodblock drift keeps GPU 100% free for locked 60fps book & page-curl physics
+  const FRAME_INTERVAL_MS = 72;
 
   function renderImmediate(nowMs: number) {
     if (!renderer) return;
