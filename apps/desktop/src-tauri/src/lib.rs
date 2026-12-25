@@ -399,37 +399,24 @@ fn render_burn_ritual(width: usize, height: usize, progress: f32, seed: u64) -> 
 }
 
 #[tauri::command]
-#[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
-fn set_book_window_mode(window: tauri::WebviewWindow, mode: WindowMode) {
-    let (target_w, target_h) = match mode {
-        WindowMode::Closed => (560.0_f64, 720.0_f64),
-        WindowMode::Open => (1180.0_f64, 830.0_f64),
-        WindowMode::Shelf => (1080.0_f64, 760.0_f64),
-    };
-
-    let scale = window.scale_factor().unwrap_or(1.0);
-    let old_pos = window.outer_position().ok();
-    let old_size = window.outer_size().ok();
-
-    let _ = window.set_size(tauri::LogicalSize::new(target_w, target_h));
-
-    // Preserve the window's visual center point so the book unfolds right where it rests on your desktop
-    if let (Some(pos), Some(size)) = (old_pos, old_size) {
-        let new_phys_w = (target_w * scale).round() as i32;
-        let new_phys_h = (target_h * scale).round() as i32;
-        let center_x = pos.x + (size.width as i32) / 2;
-        let center_y = pos.y + (size.height as i32) / 2;
-        let next_x = (center_x - new_phys_w / 2).max(16);
-        let next_y = (center_y - new_phys_h / 2).max(16);
-        let _ = window.set_position(tauri::PhysicalPosition::new(next_x, next_y));
-    } else {
-        let _ = window.center();
-    }
+fn set_book_window_mode(_window: tauri::WebviewWindow, _mode: WindowMode) {
+    // Opaque frameless Shiori-style sanctuary window maintains steady 1220x800 ergonomics with zero resize jank.
 }
 
 #[tauri::command]
 fn start_drag_window(window: tauri::WebviewWindow) {
     let _ = window.start_dragging();
+}
+
+#[tauri::command]
+fn toggle_maximize_window(window: tauri::WebviewWindow) -> bool {
+    if window.is_maximized().unwrap_or(false) {
+        let _ = window.unmaximize();
+        false
+    } else {
+        let _ = window.maximize();
+        true
+    }
 }
 
 /// Launches the SUTRA Tauri v2 desktop runtime with a persistent local SQLite store.
@@ -484,7 +471,8 @@ pub fn run() {
             render_sumi_scene,
             render_burn_ritual,
             set_book_window_mode,
-            start_drag_window
+            start_drag_window,
+            toggle_maximize_window
         ])
         .run(tauri::generate_context!())
         .expect("error while running SUTRA desktop application");

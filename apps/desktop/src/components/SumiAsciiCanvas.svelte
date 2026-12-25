@@ -36,8 +36,8 @@
   let lastFrameMs = 0;
   let active = false;
 
-  // 24fps woodblock-cinematic pacing keeps GPU free for silky 60fps page curls & transitions
-  const FRAME_INTERVAL_MS = 42;
+  // 20fps woodblock-cinematic pacing keeps GPU free for locked 60fps UI & page-curl physics
+  const FRAME_INTERVAL_MS = 50;
 
   function renderImmediate(nowMs: number) {
     if (!renderer) return;
@@ -127,7 +127,6 @@
     width: 100%;
     height: 100%;
     overflow: hidden;
-    mix-blend-mode: multiply;
     contain: strict;
   }
 

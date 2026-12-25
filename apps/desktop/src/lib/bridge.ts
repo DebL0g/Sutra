@@ -714,6 +714,11 @@ export async function startDragWindow(): Promise<void> {
   await invoke('start_drag_window');
 }
 
+export async function toggleMaximizeWindow(): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  return invoke<boolean>('toggle_maximize_window');
+}
+
 export async function minimizeWindow(): Promise<void> {
   if (!isTauriRuntime()) return;
   const { getCurrentWindow } = await import('@tauri-apps/api/window');

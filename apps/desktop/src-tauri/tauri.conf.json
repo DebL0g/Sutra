@@ -14,14 +14,14 @@
       {
         "label": "main",
         "title": "SUTRA — 経",
-        "width": 560,
-        "height": 720,
-        "minWidth": 460,
-        "minHeight": 580,
+        "width": 1220,
+        "height": 800,
+        "minWidth": 960,
+        "minHeight": 640,
         "resizable": true,
         "decorations": false,
-        "transparent": true,
-        "shadow": false,
+        "transparent": false,
+        "shadow": true,
         "visible": true,
         "center": true
       }

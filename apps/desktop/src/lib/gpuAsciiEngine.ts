@@ -71,6 +71,7 @@ uniform float u_asciiTotalCount;
 uniform float u_kanjiCount;
 uniform float u_plateReady;
 
+uniform vec3 u_paperColor;
 uniform vec3 u_inkMist;
 uniform vec3 u_inkMid;
 uniform vec3 u_inkDeep;
@@ -282,12 +283,18 @@ void main() {
   inkColor = mix(inkColor, u_inkDeep, smoothstep(0.52, 0.88, density));
   inkColor = mix(inkColor, u_vermilion, smoothstep(0.18, 0.65, redW) * 0.92);
 
-  // Delicate ink wash undertone + crisp multiplied glyph alpha (transparent where paper is blank!)
+  // Subtle paper laid grain baked directly into opaque shader (zero GPU alpha/multiply readback!)
+  float laid = sin(v_uv.y * 280.0) * 0.008;
+  float fiber = (hash21(floor(v_uv * 420.0)) - 0.5) * 0.022;
+  vec3 paperBg = clamp(u_paperColor + vec3(laid + fiber, laid + fiber * 0.9, laid + fiber * 0.75), 0.0, 1.0);
+
+  // Delicate ink wash undertone + crisp glyph ink blended straight onto warm paper
   float washAlpha = smoothstep(0.08, 0.95, density) * 0.16;
-  float strokeAlpha = glyphAlpha * smoothstep(0.04, 0.15, density) * (0.56 + density * 0.44);
+  float strokeAlpha = glyphAlpha * smoothstep(0.04, 0.15, density) * (0.58 + density * 0.42);
   float finalAlpha = clamp(max(washAlpha, strokeAlpha), 0.0, 0.97);
 
-  outColor = vec4(inkColor * finalAlpha, finalAlpha);
+  vec3 composed = mix(paperBg, inkColor, finalAlpha);
+  outColor = vec4(composed, 1.0);
 }
 `;
 
@@ -418,9 +425,10 @@ export function createGpuAsciiRenderer(canvas: HTMLCanvasElement): GpuAsciiRende
   let gl: WebGL2RenderingContext | null = null;
   try {
     gl = canvas.getContext('webgl2', {
-      alpha: true,
-      premultipliedAlpha: true,
+      alpha: false,
       antialias: false,
+      depth: false,
+      stencil: false,
       powerPreference: 'high-performance',
       preserveDrawingBuffer: true,
     });
@@ -501,6 +509,7 @@ export function createGpuAsciiRenderer(canvas: HTMLCanvasElement): GpuAsciiRende
     asciiTotalCount: gl.getUniformLocation(program, 'u_asciiTotalCount'),
     kanjiCount: gl.getUniformLocation(program, 'u_kanjiCount'),
     plateReady: gl.getUniformLocation(program, 'u_plateReady'),
+    paperColor: gl.getUniformLocation(program, 'u_paperColor'),
     inkMist: gl.getUniformLocation(program, 'u_inkMist'),
     inkMid: gl.getUniformLocation(program, 'u_inkMid'),
     inkDeep: gl.getUniformLocation(program, 'u_inkDeep'),
@@ -617,11 +626,13 @@ export function createGpuAsciiRenderer(canvas: HTMLCanvasElement): GpuAsciiRende
       ctx.uniform1f(loc.kanjiCount, kanjiCount);
       ctx.uniform1f(loc.plateReady, plateReady ? 1.0 : 0.0);
 
+      const paper = hexToRgb01(palette.paperBase);
       const mist = hexToRgb01(palette.inkMist);
       const mid = hexToRgb01(palette.inkMuted);
       const deep = hexToRgb01(palette.inkPrimary);
       const vermilion = hexToRgb01(palette.vermilion);
 
+      ctx.uniform3f(loc.paperColor, paper[0], paper[1], paper[2]);
       ctx.uniform3f(loc.inkMist, mist[0], mist[1], mist[2]);
       ctx.uniform3f(loc.inkMid, mid[0], mid[1], mid[2]);
       ctx.uniform3f(loc.inkDeep, deep[0], deep[1], deep[2]);
