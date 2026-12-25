@@ -1,39 +1,37 @@
 import type { EmotionKind } from './bridge';
+import { EDO_BRAILLE_STAMPS } from './edoAsciiStamps';
 
-export interface EdoMedallionStamp {
+export interface EdoAsciiStampSpec {
   emotion: EmotionKind;
   label: string;
   kanji: string;
   sealChar: string;
   artworkName: string;
-  medallionUrl: string;
-  accentColor: string;
+  asciiArt: string;
   tiltDeg: number;
 }
 
 /**
- * Eight Curated Fine-Art Edo Ink-Wash & Woodblock Medallion Stamps.
- * Each feeling stamps a museum-grade sumi-e & bokashi medallion directly onto your Washi page.
+ * Eight Heavy High-Render 8-Dot Braille-ASCII Woodblock Emotion Stamps.
+ * 100% pure Unicode Braille-ASCII ink etched onto rough burnt Washi — zero pixel art, zero clipart SVGs!
  */
-export const EDO_FEELING_STAMPS: EdoMedallionStamp[] = [
+export const EDO_FEELING_STAMPS: EdoAsciiStampSpec[] = [
   {
     emotion: 'serenity',
     label: 'Serenity',
     kanji: '静寂',
     sealChar: '静',
-    artworkName: 'Ensō & Incense',
-    medallionUrl: '/assets/medallions/medallion_serenity.jpg',
-    accentColor: '#78c9a1',
-    tiltDeg: -1.8,
+    artworkName: 'Ensō & Ash',
+    asciiArt: EDO_BRAILLE_STAMPS.serenity,
+    tiltDeg: -1.6,
   },
   {
     emotion: 'quiet_hope',
     label: 'Quiet Hope',
     kanji: '月鶴',
     sealChar: '望',
-    artworkName: 'Moon & Crane',
-    medallionUrl: '/assets/medallions/medallion_hope.jpg',
-    accentColor: '#e8c47a',
+    artworkName: 'Pine Crane',
+    asciiArt: EDO_BRAILLE_STAMPS.quiet_hope,
     tiltDeg: 1.4,
   },
   {
@@ -41,9 +39,8 @@ export const EDO_FEELING_STAMPS: EdoMedallionStamp[] = [
     label: 'Warm Joy',
     kanji: '紅梅',
     sealChar: '喜',
-    artworkName: 'Crimson Plum',
-    medallionUrl: '/assets/medallions/medallion_joy.jpg',
-    accentColor: '#e06d62',
+    artworkName: 'Winter Plum',
+    asciiArt: EDO_BRAILLE_STAMPS.joy,
     tiltDeg: -1.2,
   },
   {
@@ -51,19 +48,17 @@ export const EDO_FEELING_STAMPS: EdoMedallionStamp[] = [
     label: 'Gratitude',
     kanji: '春謝',
     sealChar: '謝',
-    artworkName: 'Blossom Bough',
-    medallionUrl: '/assets/medallions/medallion_gratitude.jpg',
-    accentColor: '#d97468',
-    tiltDeg: 1.9,
+    artworkName: 'Plum Bough',
+    asciiArt: EDO_BRAILLE_STAMPS.gratitude,
+    tiltDeg: 1.8,
   },
   {
     emotion: 'melancholy',
     label: 'Melancholy',
     kanji: '浪愁',
     sealChar: '愁',
-    artworkName: 'Dusk Wave',
-    medallionUrl: '/assets/medallions/medallion_melancholy.jpg',
-    accentColor: '#7cb4e0',
+    artworkName: 'Great Wave',
+    asciiArt: EDO_BRAILLE_STAMPS.melancholy,
     tiltDeg: -1.5,
   },
   {
@@ -71,10 +66,9 @@ export const EDO_FEELING_STAMPS: EdoMedallionStamp[] = [
     label: 'Quiet Rest',
     kanji: '枯休',
     sealChar: '休',
-    artworkName: 'Dry Garden',
-    medallionUrl: '/assets/medallions/medallion_exhaustion.jpg',
-    accentColor: '#c9a678',
-    tiltDeg: 1.1,
+    artworkName: 'Dry Stones',
+    asciiArt: EDO_BRAILLE_STAMPS.exhaustion,
+    tiltDeg: 1.2,
   },
   {
     emotion: 'clarity',
@@ -82,8 +76,7 @@ export const EDO_FEELING_STAMPS: EdoMedallionStamp[] = [
     kanji: '雲龍',
     sealChar: '明',
     artworkName: 'Cloud Dragon',
-    medallionUrl: '/assets/medallions/medallion_clarity.jpg',
-    accentColor: '#e0584a',
+    asciiArt: EDO_BRAILLE_STAMPS.clarity,
     tiltDeg: -1.1,
   },
   {
@@ -91,14 +84,13 @@ export const EDO_FEELING_STAMPS: EdoMedallionStamp[] = [
     label: 'Longing',
     kanji: '香恋',
     sealChar: '恋',
-    artworkName: 'Temple Dusk',
-    medallionUrl: '/assets/medallions/medallion_longing.jpg',
-    accentColor: '#e09a64',
-    tiltDeg: 1.6,
+    artworkName: 'Smoke Censer',
+    asciiArt: EDO_BRAILLE_STAMPS.longing,
+    tiltDeg: 1.5,
   },
 ];
 
-const SECONDARY_MAP: Record<EmotionKind, EdoMedallionStamp> = {
+const SECONDARY_MAP: Record<EmotionKind, EdoAsciiStampSpec> = {
   serenity: EDO_FEELING_STAMPS[0],
   quiet_hope: EDO_FEELING_STAMPS[1],
   joy: EDO_FEELING_STAMPS[2],
@@ -115,7 +107,7 @@ const SECONDARY_MAP: Record<EmotionKind, EdoMedallionStamp> = {
   custom: { ...EDO_FEELING_STAMPS[3], emotion: 'custom', label: 'Nuance', kanji: '心花' },
 };
 
-export function stampForEmotion(kind: EmotionKind): EdoMedallionStamp {
+export function stampForEmotion(kind: EmotionKind): EdoAsciiStampSpec {
   return SECONDARY_MAP[kind] ?? EDO_FEELING_STAMPS[0];
 }
 
