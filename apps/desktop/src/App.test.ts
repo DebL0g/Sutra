@@ -135,4 +135,42 @@ describe('SUTRA HD-2D — Okami x Eastward x Octopath Semi-3D Book, High-Render 
     expect(await screen.findByRole('button', { name: 'Open Book' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Open Sync and Vault Lock' }).textContent).toContain('Unlock');
   });
+
+  it('opens the Koyomi Mood Almanac, seals a Time Capsule, and pins a Voice Memo Scroll Slip', async () => {
+    render(App);
+    await screen.findByRole('heading', { name: 'Daily Chronicle' });
+
+    // Open Koyomi Mood Almanac from cover dock
+    await fireEvent.click(screen.getByRole('button', { name: 'Open Koyomi Mood Almanac' }));
+    expect(await screen.findByRole('dialog', { name: 'Koyomi Mood Almanac' })).toBeTruthy();
+    expect(screen.getByText('Monthly Ink Blend')).toBeTruthy();
+
+    // Seal a Time Capsule letter
+    await fireEvent.click(screen.getByRole('button', { name: '+ Seal Letter' }));
+    await fireEvent.input(screen.getByPlaceholderText('Letter to Next Winter'), {
+      target: { value: 'Winter Solstice Note' },
+    });
+    await fireEvent.input(screen.getByPlaceholderText('Write to your future self…'), {
+      target: { value: 'Stay curious and kind.' },
+    });
+    await fireEvent.click(screen.getByRole('button', { name: /Seal Encrypted Capsule/i }));
+    expect(await screen.findByText('Winter Solstice Note')).toBeTruthy();
+
+    // Close Almanac, open book, and pin a Voice Memo Scroll Slip
+    await fireEvent.click(screen.getByRole('button', { name: 'Close Almanac' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Open Book' }));
+    await waitFor(
+      () => {
+        expect(screen.getByRole('button', { name: '＋ Voice' })).toBeTruthy();
+      },
+      { timeout: 1400 },
+    );
+    await fireEvent.click(screen.getByRole('button', { name: '＋ Voice' }));
+    await fireEvent.input(
+      screen.getByPlaceholderText('Voice memo label (e.g. Late night courtyard rain)'),
+      { target: { value: 'Evening rain on tatami' } },
+    );
+    await fireEvent.click(screen.getByRole('button', { name: 'Pin Voice Memo Slip' }));
+    expect(await screen.findByText('Evening rain on tatami')).toBeTruthy();
+  });
 });

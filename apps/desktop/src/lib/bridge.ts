@@ -703,6 +703,35 @@ export async function renderSumiScene(
   });
 }
 
+export async function renderBurnRitual(
+  width: number,
+  height: number,
+  progress: number,
+  seed: number,
+): Promise<AsciiSceneFrame> {
+  if (!isTauriRuntime()) {
+    const clamped = Math.max(0, Math.min(1, progress));
+    const burnRow = Math.round(height * (1 - clamped));
+    const lines: string[] = [];
+    for (let y = 0; y < height; y++) {
+      let row = '';
+      for (let x = 0; x < width; x++) {
+        if (y < burnRow - 1) row += '░';
+        else if (y === burnRow - 1 || y === burnRow) row += (x + seed) % 3 === 0 ? '▓' : '▒';
+        else row += (x + y + seed) % 7 === 0 ? '·' : ' ';
+      }
+      lines.push(row);
+    }
+    return { width, height, lines, layers: [] };
+  }
+  return invoke<AsciiSceneFrame>('render_burn_ritual', {
+    width,
+    height,
+    progress,
+    seed,
+  });
+}
+
 export async function setBookWindowMode(mode: WindowMode): Promise<void> {
   if (!isTauriRuntime()) {
     return;

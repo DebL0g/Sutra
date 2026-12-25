@@ -25,6 +25,7 @@
       seal_inscription: string;
       coverArtId: EdoArtId;
     }) => Promise<void>;
+    onOpenAlmanac: () => void;
     onOpenSync: () => void;
     onBack: () => void;
   }
@@ -37,6 +38,7 @@
     syncConnected = false,
     onSelectBook,
     onCreateBook,
+    onOpenAlmanac,
     onOpenSync,
     onBack,
   }: Props = $props();
@@ -147,6 +149,9 @@
         aria-label="Toggle shelf lighting between Golden Dusk and Moonlit Shoji"
       >
         {shelfLighting === 'dusk' ? '☀ Golden Dusk' : '☾ Moonlit Shoji'}
+      </button>
+      <button type="button" class="shelf-btn" onclick={onOpenAlmanac} aria-label="Open Koyomi Mood Almanac">
+        暦 Almanac
       </button>
       <button type="button" class="shelf-btn" onclick={onOpenSync} aria-label="Open Sync and Vault Lock">
         {syncConnected ? '雲 Synced' : '雲 Sync'}

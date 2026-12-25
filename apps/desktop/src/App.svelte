@@ -25,6 +25,7 @@
   import Semi3DOpenBook from './components/Semi3DOpenBook.svelte';
   import Semi3DShelf from './components/Semi3DShelf.svelte';
   import VaultSyncModal from './components/VaultSyncModal.svelte';
+  import KoyomiAlmanacModal, { type AlmanacItem } from './components/KoyomiAlmanacModal.svelte';
 
   type StageMode = 'closed' | 'open' | 'shelf';
 
@@ -40,6 +41,8 @@
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
 
   let syncModalOpen = $state(false);
+  let almanacOpen = $state(false);
+  let almanacItems = $state<AlmanacItem[]>([]);
   let syncBusy = $state(false);
   let vaultSyncStatus = $state<VaultSyncStatus>({
     vault_initialized: false,
@@ -104,7 +107,17 @@
       loaded = [created];
     }
     bundles = loaded;
-    currentIndex = Math.max(0, loaded.length - 1);
+    let bestIdx = Math.max(0, loaded.length - 1);
+    for (let i = loaded.length - 1; i >= 0; i--) {
+      const e = loaded[i].entry;
+      const sealed =
+        Boolean(e.time_capsule_unlock_at && new Date(e.time_capsule_unlock_at).getTime() > Date.now());
+      if (!sealed && !e.burned_at) {
+        bestIdx = i;
+        break;
+      }
+    }
+    currentIndex = bestIdx;
   }
 
   onMount(async () => {
@@ -306,6 +319,54 @@
     }
   }
 
+  async function refreshAlmanac(): Promise<void> {
+    const items: AlmanacItem[] = [];
+    for (const b of books) {
+      const list = await bridge.listEntriesForBook(b.id);
+      for (const bundle of list) {
+        items.push({ book: b, bundle });
+      }
+    }
+    almanacItems = items;
+  }
+
+  async function openAlmanac(): Promise<void> {
+    await refreshAlmanac();
+    almanacOpen = true;
+  }
+
+  async function handleJumpFromAlmanac(bookId: string, entryId: string): Promise<void> {
+    const target = books.find((b) => b.id === bookId);
+    if (!target) return;
+    activeBookId = target.id;
+    await loadBookSpreads(target.id);
+    const idx = bundles.findIndex((b) => b.entry.id === entryId);
+    if (idx >= 0) currentIndex = idx;
+    await switchStageMode('open');
+  }
+
+  async function handleSealCapsuleFromAlmanac(req: {
+    bookId: string;
+    title: string;
+    body: string;
+    daysAhead: number;
+  }): Promise<void> {
+    const today = new Date().toISOString().slice(0, 10);
+    const created = await bridge.createSpreadEntry(req.bookId, today);
+    const unlockAt = new Date(Date.now() + req.daysAhead * 86_400_000).toISOString();
+    await bridge.saveSpreadEntry({
+      ...created.entry,
+      title: req.title,
+      day_narrative: req.body,
+      time_capsule_unlock_at: unlockAt,
+      is_bookmarked: true,
+    });
+    await refreshAlmanac();
+    if (activeBookId === req.bookId) {
+      await loadBookSpreads(req.bookId);
+    }
+  }
+
   async function handleDisconnectSync(): Promise<void> {
     syncBusy = true;
     try {
@@ -335,6 +396,7 @@
       syncConnected={vaultSyncStatus.sync_connected}
       onSelectBook={handleSelectBook}
       onCreateBook={handleCreateBook}
+      onOpenAlmanac={() => void openAlmanac()}
       onOpenSync={() => (syncModalOpen = true)}
       onBack={() => void switchStageMode('closed')}
     />
@@ -349,6 +411,7 @@
       vaultLocked={isVaultLocked}
       onOpen={() => void switchStageMode('open')}
       onOpenShelf={() => void switchStageMode('shelf')}
+      onOpenAlmanac={() => void openAlmanac()}
       onOpenSync={() => (syncModalOpen = true)}
       onChangeCoverArt={handleChangeCoverArt}
     />
@@ -371,11 +434,21 @@
       onToggleBookmark={handleToggleBookmark}
       onBurnEntry={handleBurnEntry}
       onSearch={handleSearch}
+      onOpenAlmanac={() => void openAlmanac()}
       onOpenSync={() => (syncModalOpen = true)}
       onCloseBook={() => void switchStageMode('closed')}
       onOpenShelf={() => void switchStageMode('shelf')}
     />
   {/if}
+
+  <KoyomiAlmanacModal
+    open={almanacOpen}
+    {books}
+    items={almanacItems}
+    onClose={() => (almanacOpen = false)}
+    onJumpToEntry={(bookId, entryId) => void handleJumpFromAlmanac(bookId, entryId)}
+    onSealTimeCapsule={handleSealCapsuleFromAlmanac}
+  />
 
   <VaultSyncModal
     open={syncModalOpen}

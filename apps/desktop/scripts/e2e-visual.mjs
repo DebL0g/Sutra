@@ -161,6 +161,14 @@ async function main() {
     await page.screenshot({ path: path.join(OUT_DIR, '08-hd2d-sync-vault-modal.png') });
     console.log('✓ Captured 08-hd2d-sync-vault-modal.png');
 
+    // 9. Close Sync Modal and open Koyomi Mood Almanac & Time Capsules on Desktop!
+    await page.click('button[aria-label="Close Sync Dialog"]');
+    await page.click('button[aria-label="Open Koyomi Mood Almanac"]');
+    await page.waitForSelector('[aria-label="Koyomi Mood Almanac"]');
+    await page.waitForTimeout(240);
+    await page.screenshot({ path: path.join(OUT_DIR, '09-hd2d-koyomi-almanac.png') });
+    console.log('✓ Captured 09-hd2d-koyomi-almanac.png');
+
     const toastCount = await page.locator('.error-toast').count();
     if (toastCount > 0) {
       const msg = await page.locator('.error-toast').first().textContent();

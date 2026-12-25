@@ -16,6 +16,7 @@
     vaultLocked?: boolean;
     onOpen: () => void;
     onOpenShelf: () => void;
+    onOpenAlmanac: () => void;
     onOpenSync: () => void;
     onChangeCoverArt: (artId: EdoArtId) => void;
   }
@@ -30,6 +31,7 @@
     vaultLocked = false,
     onOpen,
     onOpenShelf,
+    onOpenAlmanac,
     onOpenSync,
     onChangeCoverArt,
   }: Props = $props();
@@ -174,6 +176,9 @@
     <button type="button" class="dock-pill" onclick={onOpenShelf} aria-label="Open Library Shelf">
       書架 Shelf
     </button>
+    <button type="button" class="dock-pill" onclick={onOpenAlmanac} aria-label="Open Koyomi Mood Almanac">
+      暦 Almanac
+    </button>
     <button
       type="button"
       class={['dock-pill', artPickerOpen && 'active']}
@@ -222,7 +227,7 @@
               artPickerOpen = false;
             }}
           >
-            <img src={item.thumbAsciiUrl} alt="" class="ap-thumb" />
+            <img src={item.coverAsciiUrl} alt="" class="ap-thumb" />
             <span class="ap-name">{item.title}</span>
             <small class="ap-artist">{item.artist}</small>
           </button>
@@ -785,8 +790,9 @@
 
   .ap-thumb {
     width: 100%;
-    height: 62px;
-    object-fit: cover;
+    aspect-ratio: 1036 / 1240;
+    object-fit: contain;
+    background: #110f16;
     display: block;
     border: 1px solid rgba(255, 255, 255, 0.08);
   }

@@ -38,6 +38,7 @@
   } from '../lib/edoAudio';
   import PhotoMemoryCard from './PhotoMemoryCard.svelte';
   import RibbonIndexPopup from './RibbonIndexPopup.svelte';
+  import BurnRitualModal from './BurnRitualModal.svelte';
 
   interface Props {
     book: Book;
@@ -64,6 +65,7 @@
     onToggleBookmark: (entryId: string, bookmarked: boolean) => Promise<void>;
     onBurnEntry: (entryId: string, hardWipe: boolean) => Promise<void>;
     onSearch: (query: string) => Promise<SearchHit[]>;
+    onOpenAlmanac: () => void;
     onOpenSync: () => void;
     onCloseBook: () => void;
     onOpenShelf: () => void;
@@ -87,6 +89,7 @@
     onToggleBookmark,
     onBurnEntry,
     onSearch,
+    onOpenAlmanac,
     onOpenSync,
     onCloseBook,
     onOpenShelf,
@@ -95,7 +98,13 @@
   let indexOpen = $state(false);
   let artPickerOpen = $state(false);
   let notePopoverOpen = $state(false);
+  let voicePopoverOpen = $state(false);
   let moreMenuOpen = $state(false);
+  let burnModalOpen = $state(false);
+  let plateLightboxOpen = $state(false);
+  let voiceTitle = $state('');
+  let voiceSeconds = $state(24);
+  let playingVoiceId = $state<string | null>(null);
   let lightboxAttachment = $state<Attachment | null>(null);
   let muted = $state(!isSoundEnabled());
   let flippingDir = $state<'next' | 'prev' | null>(null);
@@ -148,9 +157,33 @@
   const rightPhotos = $derived(
     attachments.filter((a) => a.kind === 'photo_ascii_polaroid' && a.side === 'right_truth'),
   );
+  const leftVoices = $derived(
+    attachments.filter((a) => a.kind === 'voice_memo'),
+  );
   const leftNotes = $derived(
     attachments.filter((a) => a.kind === 'margin_note' && a.side === 'left_day'),
   );
+
+  function formatVoiceDur(ms: number | null): string {
+    const secs = Math.round((ms ?? 24000) / 1000);
+    return `0:${String(secs).padStart(2, '0')}`;
+  }
+
+  async function pinVoiceMemo(): Promise<void> {
+    if (!currentEntry) return;
+    playPaperTurnSound();
+    await onAddAttachment({
+      kind: 'voice_memo',
+      side: 'left_day',
+      title: voiceTitle.trim() || 'Quiet voice reflection',
+      ascii_payload: null,
+      blob_ref: null,
+      duration_ms: Math.max(3, voiceSeconds) * 1000,
+    });
+    voiceTitle = '';
+    voiceSeconds = 24;
+    voicePopoverOpen = false;
+  }
   const rightNotes = $derived(
     attachments.filter((a) => a.kind === 'margin_note' && a.side === 'right_truth'),
   );
@@ -402,6 +435,15 @@
             <button
               type="button"
               class="mini-ctrl"
+              onclick={onOpenAlmanac}
+              aria-label="Open Koyomi Mood Almanac"
+              title="Koyomi Mood Almanac & Time Capsules"
+            >
+              暦
+            </button>
+            <button
+              type="button"
+              class="mini-ctrl"
               onclick={onOpenSync}
               aria-label="Open Sync and Vault Lock"
               title={syncConnected ? 'Encrypted Sync Connected' : 'Encrypted Sync & Vault Lock'}
@@ -480,16 +522,16 @@
               class="ascii-banner-plate"
               onclick={() => {
                 playPaperTurnSound();
-                artPickerOpen = !artPickerOpen;
+                plateLightboxOpen = true;
               }}
-              aria-label={`${activeArt.title} by ${activeArt.artist} — click to change Edo ASCII artwork`}
+              aria-label={`${activeArt.title} by ${activeArt.artist} — click to expand full Edo ASCII plate`}
             >
               <img
                 src={activeArt.bannerAsciiUrl}
                 alt={`${activeArt.title} rendered in high-render colored ASCII`}
                 class="ascii-banner-img"
               />
-              <span class="banner-credit">{activeArt.artist} · {activeArt.year}</span>
+              <span class="banner-credit">{activeArt.artist} · Tap to expand ⤢</span>
             </button>
 
             {#if currentEntry.burned_at}
@@ -528,6 +570,33 @@
                         onDelete={(id) => void onDeleteAttachment(id)}
                         onPreview={(a) => (lightboxAttachment = a)}
                       />
+                    {/each}
+                  </div>
+                {/if}
+
+                {#if leftVoices.length > 0}
+                  <div class="voice-stack">
+                    {#each leftVoices as voice (voice.id)}
+                      <div class={['voice-slip', playingVoiceId === voice.id && 'playing']}>
+                        <button
+                          type="button"
+                          class="voice-play"
+                          onclick={() => (playingVoiceId = playingVoiceId === voice.id ? null : voice.id)}
+                          aria-label="Play voice memo"
+                        >
+                          {playingVoiceId === voice.id ? '■' : '▶'}
+                        </button>
+                        <div class="voice-body">
+                          <strong>{voice.title || 'Voice reflection'}</strong>
+                          <span class="voice-bars" aria-hidden="true">
+                            {#each [6, 12, 8, 15, 7, 13, 9, 14, 6, 11, 8, 12] as h, idx (idx)}
+                              <i style="height: {h}px;"></i>
+                            {/each}
+                          </span>
+                        </div>
+                        <small>{formatVoiceDur(voice.duration_ms)}</small>
+                        <button type="button" class="note-rm" onclick={() => void onDeleteAttachment(voice.id)}>×</button>
+                      </div>
                     {/each}
                   </div>
                 {/if}
@@ -688,9 +757,21 @@
                 </button>
                 <button
                   type="button"
+                  class={['q-tool', voicePopoverOpen && 'active']}
+                  onclick={() => {
+                    voicePopoverOpen = !voicePopoverOpen;
+                    notePopoverOpen = false;
+                    moreMenuOpen = false;
+                  }}
+                >
+                  ＋ Voice
+                </button>
+                <button
+                  type="button"
                   class={['q-tool', notePopoverOpen && 'active']}
                   onclick={() => {
                     notePopoverOpen = !notePopoverOpen;
+                    voicePopoverOpen = false;
                     moreMenuOpen = false;
                   }}
                 >
@@ -850,7 +931,7 @@
                 class="q-tool danger"
                 onclick={() => {
                   moreMenuOpen = false;
-                  void onBurnEntry(currentEntry.id, burnHardWipe);
+                  burnModalOpen = true;
                 }}
               >
                 火 Burn Entry
@@ -872,6 +953,50 @@
         </div>
       </div>
     {/if}
+
+    {#if voicePopoverOpen}
+      <div class="mini-scrim" role="presentation" onclick={(e) => e.target === e.currentTarget && (voicePopoverOpen = false)}>
+        <div class="mini-popover" role="dialog" aria-label="Pin Voice Memo Slip">
+          <div class="mp-head">
+            <strong>Pin a Voice Memo Scroll Slip</strong>
+            <button type="button" onclick={() => (voicePopoverOpen = false)} aria-label="Close Voice Slip">×</button>
+          </div>
+          <input
+            type="text"
+            class="voice-input"
+            bind:value={voiceTitle}
+            placeholder="Voice memo label (e.g. Late night courtyard rain)"
+          />
+          <div class="mp-row">
+            <span>Duration: 0:{String(voiceSeconds).padStart(2, '0')}</span>
+            <input type="range" min="5" max="59" bind:value={voiceSeconds} />
+          </div>
+          <button type="button" class="mp-submit" onclick={() => void pinVoiceMemo()}>
+            Pin Voice Memo Slip
+          </button>
+        </div>
+      </div>
+    {/if}
+
+    {#if plateLightboxOpen}
+      <div class="mini-scrim" role="presentation" onclick={() => (plateLightboxOpen = false)}>
+        <div class="lightbox-card plate-lb" role="dialog" aria-label="Full Edo ASCII Plate">
+          <img src={activeArt.coverAsciiUrl} alt={activeArt.title} />
+          <div class="lb-bar">
+            <span>{activeArt.kanji} · {activeArt.title} — {activeArt.artist}</span>
+            <button type="button" onclick={() => (plateLightboxOpen = false)}>Close ×</button>
+          </div>
+        </div>
+      </div>
+    {/if}
+
+    <BurnRitualModal
+      open={burnModalOpen}
+      entryTitle={currentEntry.title}
+      hardWipe={burnHardWipe}
+      onClose={() => (burnModalOpen = false)}
+      onConfirmBurn={(wipe) => onBurnEntry(currentEntry.id, wipe)}
+    />
 
     <RibbonIndexPopup
       open={indexOpen}
@@ -1545,6 +1670,86 @@
   .ritual-actions { display: flex; flex-direction: column; gap: 8px; }
   .capsule-row, .burn-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 0.76rem; }
   .burn-row label { display: flex; align-items: center; gap: 5px; }
+
+  .voice-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    margin: 8px 0;
+  }
+
+  .voice-slip {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 7px 10px;
+    background: #ece2cc;
+    border: 1.4px solid #18120e;
+    border-left: 3.5px solid #23394d;
+    color: #18120e;
+  }
+
+  .voice-play {
+    width: 24px;
+    height: 24px;
+    border: 1px solid #18120e;
+    background: #23394d;
+    color: #f6efe0;
+    font-size: 0.68rem;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  .voice-body {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  .voice-body strong {
+    font-size: 0.76rem;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .voice-bars {
+    display: flex;
+    align-items: flex-end;
+    gap: 3px;
+    height: 15px;
+  }
+
+  .voice-bars i {
+    display: block;
+    width: 3px;
+    background: #23394d;
+    transition: background 0.15s ease;
+  }
+
+  .voice-slip.playing .voice-bars i {
+    background: #b53b2b;
+  }
+
+  .voice-slip small {
+    font-family: var(--font-pixel);
+    font-size: 0.56rem;
+    color: #5b4f42;
+  }
+
+  .voice-input {
+    width: 100%;
+    border: 1.4px solid #18120e;
+    background: #fffdf8;
+    padding: 7px 9px;
+    font-family: inherit;
+    font-size: 0.82rem;
+    color: #18120e;
+    margin-bottom: 8px;
+  }
 
   .lightbox-card {
     max-width: 86vw;
