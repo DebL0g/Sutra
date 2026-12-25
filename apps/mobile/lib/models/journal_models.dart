@@ -59,10 +59,12 @@ class EmotionWeight {
 class SutraAttachment {
   final String id;
   final String entryId;
-  final String kind;
+  final String kind; // margin_note | photo_ascii_polaroid | voice_memo | ink_doodle
   final String side;
   final String title;
   final String? asciiPayload;
+  final String? blobRef;
+  final int? durationMs;
 
   const SutraAttachment({
     required this.id,
@@ -71,16 +73,20 @@ class SutraAttachment {
     required this.side,
     required this.title,
     this.asciiPayload,
+    this.blobRef,
+    this.durationMs,
   });
 
   factory SutraAttachment.fromJson(Map<String, dynamic> json) {
     return SutraAttachment(
       id: json['id'] as String? ?? '',
       entryId: json['entry_id'] as String? ?? '',
-      kind: json['kind'] as String? ?? 'sticky_note',
+      kind: json['kind'] as String? ?? 'margin_note',
       side: json['side'] as String? ?? 'left_day',
       title: json['title'] as String? ?? '',
       asciiPayload: json['ascii_payload'] as String?,
+      blobRef: json['blob_ref'] as String?,
+      durationMs: (json['duration_ms'] as num?)?.toInt(),
     );
   }
 }
@@ -95,6 +101,8 @@ class SpreadEntry {
   final List<EmotionWeight> emotions;
   final List<String> tags;
   final bool isBookmarked;
+  final String? timeCapsuleUnlockAt;
+  final String? burnedAt;
   final Map<String, dynamic> rawJson;
 
   const SpreadEntry({
@@ -107,8 +115,18 @@ class SpreadEntry {
     required this.emotions,
     required this.tags,
     required this.isBookmarked,
+    this.timeCapsuleUnlockAt,
+    this.burnedAt,
     required this.rawJson,
   });
+
+  bool get isSealedCapsule {
+    if (timeCapsuleUnlockAt == null || timeCapsuleUnlockAt!.isEmpty) {
+      return false;
+    }
+    final unlock = DateTime.tryParse(timeCapsuleUnlockAt!);
+    return unlock != null && unlock.isAfter(DateTime.now().toUtc());
+  }
 
   factory SpreadEntry.fromJson(Map<String, dynamic> json) {
     final emotionsRaw = json['emotions'] as List<dynamic>? ?? const [];
@@ -125,6 +143,8 @@ class SpreadEntry {
           .toList(),
       tags: tagsRaw.map((e) => e.toString()).toList(),
       isBookmarked: json['is_bookmarked'] as bool? ?? false,
+      timeCapsuleUnlockAt: json['time_capsule_unlock_at'] as String?,
+      burnedAt: json['burned_at'] as String?,
       rawJson: Map<String, dynamic>.from(json),
     );
   }
@@ -136,6 +156,8 @@ class SpreadEntry {
     List<EmotionWeight>? emotions,
     List<String>? tags,
     bool? isBookmarked,
+    String? timeCapsuleUnlockAt,
+    String? burnedAt,
   }) {
     final nextRaw = Map<String, dynamic>.from(rawJson);
     if (title != null) nextRaw['title'] = title;
@@ -146,6 +168,10 @@ class SpreadEntry {
     }
     if (tags != null) nextRaw['tags'] = tags;
     if (isBookmarked != null) nextRaw['is_bookmarked'] = isBookmarked;
+    if (timeCapsuleUnlockAt != null) {
+      nextRaw['time_capsule_unlock_at'] = timeCapsuleUnlockAt;
+    }
+    if (burnedAt != null) nextRaw['burned_at'] = burnedAt;
     return SpreadEntry(
       id: id,
       bookId: bookId,
@@ -156,6 +182,8 @@ class SpreadEntry {
       emotions: emotions ?? this.emotions,
       tags: tags ?? this.tags,
       isBookmarked: isBookmarked ?? this.isBookmarked,
+      timeCapsuleUnlockAt: timeCapsuleUnlockAt ?? this.timeCapsuleUnlockAt,
+      burnedAt: burnedAt ?? this.burnedAt,
       rawJson: nextRaw,
     );
   }
@@ -171,6 +199,12 @@ class SpreadEntry {
     map['emotions'] = emotions.map((e) => e.toJson()).toList();
     map['tags'] = tags;
     map['is_bookmarked'] = isBookmarked;
+    if (timeCapsuleUnlockAt != null) {
+      map['time_capsule_unlock_at'] = timeCapsuleUnlockAt;
+    }
+    if (burnedAt != null) {
+      map['burned_at'] = burnedAt;
+    }
     return map;
   }
 }
@@ -203,6 +237,42 @@ class SpreadBundle {
       attachments: attachments ?? this.attachments,
     );
   }
+}
+
+class SearchHit {
+  final String entryId;
+  final String bookId;
+  final String entryDate;
+  final String title;
+  final String snippet;
+
+  const SearchHit({
+    required this.entryId,
+    required this.bookId,
+    required this.entryDate,
+    required this.title,
+    required this.snippet,
+  });
+
+  factory SearchHit.fromJson(Map<String, dynamic> json) {
+    return SearchHit(
+      entryId: json['entry_id'] as String? ?? '',
+      bookId: json['book_id'] as String? ?? '',
+      entryDate: json['entry_date'] as String? ?? '',
+      title: json['title'] as String? ?? 'Untitled Leaf',
+      snippet: json['snippet'] as String? ?? '',
+    );
+  }
+}
+
+class CalendarEntryItem {
+  final SutraBook book;
+  final SpreadBundle bundle;
+
+  const CalendarEntryItem({
+    required this.book,
+    required this.bundle,
+  });
 }
 
 class VaultSyncStatus {

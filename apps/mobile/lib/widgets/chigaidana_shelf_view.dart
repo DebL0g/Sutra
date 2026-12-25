@@ -1,19 +1,25 @@
+import 'dart:math' as math;
+
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../data/edo_art_catalog.dart';
 import '../models/journal_models.dart';
 import '../theme/edo_theme.dart';
 
-/// Mobile Chigaidana Study Shelf: live Shiori ASCII easel preview, Golden Dusk ↔ Moonlit Shoji
-/// ambiance toggle, pullable vertical thread-bound spines, and Bind New Volume dialog.
+/// Living Chigaidana Study Shelf: exact 0.84 ASCII easel, swaying glass Furin wind chime,
+/// softly flickering Andon lantern, Golden Dusk ↔ Moonlit Shoji toggle, Search & Koyomi triggers.
 class ChigaidanaShelfView extends StatefulWidget {
   final List<SutraBook> books;
   final String activeBookId;
   final Map<String, EdoArtwork> bookArtMap;
   final InkFontSpec fontSpec;
   final bool moonlit;
+  final bool animate;
   final VaultSyncStatus vaultStatus;
   final VoidCallback onToggleMoonlit;
+  final VoidCallback onOpenSearch;
+  final VoidCallback onOpenKoyomi;
   final VoidCallback onOpenSync;
   final VoidCallback onBackToBook;
   final ValueChanged<SutraBook> onOpenBook;
@@ -27,8 +33,11 @@ class ChigaidanaShelfView extends StatefulWidget {
     required this.bookArtMap,
     required this.fontSpec,
     required this.moonlit,
+    this.animate = true,
     required this.vaultStatus,
     required this.onToggleMoonlit,
+    required this.onOpenSearch,
+    required this.onOpenKoyomi,
     required this.onOpenSync,
     required this.onBackToBook,
     required this.onOpenBook,
@@ -39,13 +48,30 @@ class ChigaidanaShelfView extends StatefulWidget {
   State<ChigaidanaShelfView> createState() => _ChigaidanaShelfViewState();
 }
 
-class _ChigaidanaShelfViewState extends State<ChigaidanaShelfView> {
+class _ChigaidanaShelfViewState extends State<ChigaidanaShelfView>
+    with SingleTickerProviderStateMixin {
   late String _focusedBookId;
+  late final AnimationController _ambientCtrl;
 
   @override
   void initState() {
     super.initState();
     _focusedBookId = widget.activeBookId;
+    _ambientCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 5),
+    );
+    if (widget.animate) {
+      _ambientCtrl.repeat();
+    } else {
+      _ambientCtrl.value = 0.25;
+    }
+  }
+
+  @override
+  void dispose() {
+    _ambientCtrl.dispose();
+    super.dispose();
   }
 
   SutraBook get _focusedBook {
@@ -135,7 +161,7 @@ class _ChigaidanaShelfViewState extends State<ChigaidanaShelfView> {
 
     return SafeArea(
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -198,13 +224,13 @@ class _ChigaidanaShelfViewState extends State<ChigaidanaShelfView> {
                     ),
                   ),
                 ),
-                const SizedBox(width: 6),
+                const SizedBox(width: 5),
                 InkWell(
                   key: const Key('shelf_ambiance_toggle'),
                   onTap: widget.onToggleMoonlit,
                   child: Container(
                     padding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                        const EdgeInsets.symmetric(horizontal: 7, vertical: 8),
                     decoration: BoxDecoration(
                       color: widget.moonlit
                           ? const Color(0xFF1F2D49)
@@ -212,22 +238,56 @@ class _ChigaidanaShelfViewState extends State<ChigaidanaShelfView> {
                       border: Border.all(color: EdoColors.brass),
                     ),
                     child: Text(
-                      widget.moonlit ? '☾ Moonlit' : '☀ Dusk',
-                      style: TextStyle(
-                        fontFamily: widget.fontSpec.bodyFamily,
+                      widget.moonlit ? '☾' : '☀',
+                      style: const TextStyle(
                         color: EdoColors.washi,
-                        fontSize: 11,
+                        fontSize: 12,
                       ),
                     ),
                   ),
                 ),
-                const SizedBox(width: 5),
+                const SizedBox(width: 4),
+                InkWell(
+                  key: const Key('shelf_koyomi_btn'),
+                  onTap: widget.onOpenKoyomi,
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 7, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: EdoColors.washi,
+                      border: Border.all(color: EdoColors.sumi),
+                    ),
+                    child: Text(
+                      '暦',
+                      style: TextStyle(
+                        fontFamily: widget.fontSpec.displayFamily,
+                        color: EdoColors.sumi,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                InkWell(
+                  key: const Key('shelf_search_btn'),
+                  onTap: widget.onOpenSearch,
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 7, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: EdoColors.washi,
+                      border: Border.all(color: EdoColors.sumi),
+                    ),
+                    child: const Text('🔍', style: TextStyle(fontSize: 11)),
+                  ),
+                ),
+                const SizedBox(width: 4),
                 InkWell(
                   key: const Key('shelf_sync_btn'),
                   onTap: widget.onOpenSync,
                   child: Container(
                     padding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                        const EdgeInsets.symmetric(horizontal: 7, vertical: 8),
                     decoration: BoxDecoration(
                       color: EdoColors.washi,
                       border: Border.all(color: EdoColors.sumi),
@@ -237,20 +297,20 @@ class _ChigaidanaShelfViewState extends State<ChigaidanaShelfView> {
                       style: TextStyle(
                         fontFamily: widget.fontSpec.bodyFamily,
                         color: EdoColors.sumi,
-                        fontSize: 11,
+                        fontSize: 10.5,
                       ),
                     ),
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
 
-            // Upper Alcove: Live Shiori ASCII Easel + Glowing Andon Lantern
+            // Upper Alcove: Exact 0.84 ASCII Easel + Animated Furin Wind Chime & Flickering Andon Lantern
             Expanded(
               flex: 5,
               child: Container(
-                padding: const EdgeInsets.all(12),
+                padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
                   color: widget.moonlit
                       ? const Color(0xFF162238)
@@ -259,148 +319,219 @@ class _ChigaidanaShelfViewState extends State<ChigaidanaShelfView> {
                 ),
                 child: Row(
                   children: [
-                    // Framed ASCII Easel
+                    // Exact 0.84 Uncropped Framed ASCII Easel
                     Expanded(
-                      child: GestureDetector(
-                        onTap: () => widget.onOpenBook(focused),
-                        child: Container(
-                          decoration: BoxDecoration(
-                            color: EdoColors.sumi,
-                            border: Border.all(
-                              color: EdoColors.brass,
-                              width: 1.6,
-                            ),
-                          ),
-                          child: Stack(
-                            fit: StackFit.expand,
-                            children: [
-                              Image.asset(
-                                art.coverAsset,
-                                fit: BoxFit.cover,
-                                filterQuality: FilterQuality.medium,
-                              ),
-                              Positioned(
-                                top: 6,
-                                right: 6,
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 6,
-                                    vertical: 2,
-                                  ),
-                                  color: EdoColors.vermilion,
-                                  child: Text(
-                                    art.kanji,
-                                    style: TextStyle(
-                                      fontFamily: widget.fontSpec.displayFamily,
-                                      color: EdoColors.washi,
-                                      fontSize: 11,
-                                    ),
-                                  ),
+                      child: Center(
+                        child: AspectRatio(
+                          aspectRatio: kCoverAspectRatio,
+                          child: GestureDetector(
+                            onTap: () => widget.onOpenBook(focused),
+                            child: Container(
+                              decoration: BoxDecoration(
+                                color: EdoColors.sumi,
+                                border: Border.all(
+                                  color: EdoColors.brass,
+                                  width: 1.6,
                                 ),
                               ),
-                              Positioned(
-                                left: 0,
-                                right: 0,
-                                bottom: 0,
-                                child: Container(
-                                  padding: const EdgeInsets.all(8),
-                                  color: EdoColors.sumi.withValues(alpha: 0.86),
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        focused.title,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
+                              child: Stack(
+                                fit: StackFit.expand,
+                                children: [
+                                  AnimatedSwitcher(
+                                    duration: const Duration(milliseconds: 260),
+                                    child: Image.asset(
+                                      art.coverAsset,
+                                      key: ValueKey(art.id),
+                                      fit: BoxFit.contain,
+                                      filterQuality: FilterQuality.medium,
+                                    ),
+                                  ),
+                                  Positioned(
+                                    top: 6,
+                                    right: 6,
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 5,
+                                        vertical: 2,
+                                      ),
+                                      color: EdoColors.vermilion,
+                                      child: Text(
+                                        art.kanji,
                                         style: TextStyle(
                                           fontFamily:
                                               widget.fontSpec.displayFamily,
                                           color: EdoColors.washi,
-                                          fontSize: 15,
+                                          fontSize: 10.5,
                                         ),
                                       ),
-                                      Text(
-                                        '${art.title} · ${art.artist}',
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontFamily:
-                                              widget.fontSpec.bodyFamily,
-                                          color: EdoColors.washiWarm
-                                              .withValues(alpha: 0.78),
-                                          fontSize: 10,
-                                        ),
-                                      ),
-                                    ],
+                                    ),
                                   ),
-                                ),
+                                  Positioned(
+                                    left: 0,
+                                    right: 0,
+                                    bottom: 0,
+                                    child: Container(
+                                      padding: const EdgeInsets.all(7),
+                                      color:
+                                          EdoColors.sumi.withValues(alpha: 0.86),
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            focused.title,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontFamily:
+                                                  widget.fontSpec.displayFamily,
+                                              color: EdoColors.washi,
+                                              fontSize: 14,
+                                            ),
+                                          ),
+                                          Text(
+                                            '${art.title} · ${art.artist}',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontFamily:
+                                                  widget.fontSpec.bodyFamily,
+                                              color: EdoColors.washiWarm
+                                                  .withValues(alpha: 0.78),
+                                              fontSize: 9.5,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
-                            ],
+                            ),
                           ),
                         ),
                       ),
                     ),
-                    const SizedBox(width: 12),
+                    const SizedBox(width: 10),
 
-                    // Andon Lantern + Pull CTA
+                    // Swaying Furin Wind Chime + Flickering Andon Lantern + Open CTA
                     SizedBox(
                       width: 84,
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Container(
-                            width: 68,
-                            height: 110,
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(
-                              gradient: RadialGradient(
-                                colors: [
-                                  EdoColors.lanternAmber.withValues(alpha: 0.95),
-                                  const Color(0xFFB57B36),
-                                ],
-                              ),
-                              border: Border.all(
-                                color: EdoColors.woodDark,
-                                width: 4,
-                              ),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: EdoColors.lanternAmber
-                                      .withValues(alpha: 0.45),
-                                  blurRadius: 24,
-                                  spreadRadius: 2,
+                      child: AnimatedBuilder(
+                        animation: _ambientCtrl,
+                        builder: (context, _) {
+                          final phase = _ambientCtrl.value * math.pi * 2;
+                          final sway = math.sin(phase) * 0.11;
+                          final flicker =
+                              0.38 + 0.18 * (0.5 + 0.5 * math.sin(phase * 3));
+                          return Column(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              // Swaying glass Furin wind chime
+                              Transform.rotate(
+                                angle: sway,
+                                alignment: Alignment.topCenter,
+                                child: Column(
+                                  children: [
+                                    Container(
+                                      width: 1.5,
+                                      height: 8,
+                                      color: EdoColors.washiWarm,
+                                    ),
+                                    Container(
+                                      width: 22,
+                                      height: 15,
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFB4D9F7)
+                                            .withValues(alpha: 0.8),
+                                        borderRadius:
+                                            const BorderRadius.vertical(
+                                          top: Radius.circular(12),
+                                        ),
+                                        border: Border.all(
+                                          color: EdoColors.washi,
+                                          width: 1.1,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Container(
+                                      width: 13,
+                                      height: 26,
+                                      alignment: Alignment.center,
+                                      color: EdoColors.vermilion,
+                                      child: Text(
+                                        '風',
+                                        style: TextStyle(
+                                          fontFamily:
+                                              widget.fontSpec.displayFamily,
+                                          color: EdoColors.washi,
+                                          fontSize: 8.5,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                              ],
-                            ),
-                            child: Text(
-                              '灯',
-                              style: TextStyle(
-                                fontFamily: widget.fontSpec.displayFamily,
-                                color: EdoColors.sumi,
-                                fontSize: 24,
                               ),
-                            ),
-                          ),
-                          InkWell(
-                            key: const Key('shelf_open_focused_btn'),
-                            onTap: () => widget.onOpenBook(focused),
-                            child: Container(
-                              width: double.infinity,
-                              padding: const EdgeInsets.symmetric(vertical: 8),
-                              alignment: Alignment.center,
-                              color: EdoColors.washi,
-                              child: Text(
-                                'Open →',
-                                style: TextStyle(
-                                  fontFamily: widget.fontSpec.displayFamily,
-                                  color: EdoColors.sumi,
-                                  fontSize: 13.5,
+
+                              // Flickering Andon Lantern
+                              Container(
+                                width: 64,
+                                height: 84,
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  gradient: RadialGradient(
+                                    colors: [
+                                      EdoColors.lanternAmber
+                                          .withValues(alpha: 0.96),
+                                      const Color(0xFFB57B36),
+                                    ],
+                                  ),
+                                  border: Border.all(
+                                    color: EdoColors.woodDark,
+                                    width: 3.5,
+                                  ),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: EdoColors.lanternAmber
+                                          .withValues(alpha: flicker),
+                                      blurRadius: 24,
+                                      spreadRadius: 3,
+                                    ),
+                                  ],
+                                ),
+                                child: Text(
+                                  '灯',
+                                  style: TextStyle(
+                                    fontFamily: widget.fontSpec.displayFamily,
+                                    color: EdoColors.sumi,
+                                    fontSize: 22,
+                                  ),
                                 ),
                               ),
-                            ),
-                          ),
-                        ],
+
+                              InkWell(
+                                key: const Key('shelf_open_focused_btn'),
+                                onTap: () => widget.onOpenBook(focused),
+                                child: Container(
+                                  width: double.infinity,
+                                  padding:
+                                      const EdgeInsets.symmetric(vertical: 7),
+                                  alignment: Alignment.center,
+                                  color: EdoColors.washi,
+                                  child: Text(
+                                    'Open →',
+                                    style: TextStyle(
+                                      fontFamily: widget.fontSpec.displayFamily,
+                                      color: EdoColors.sumi,
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          );
+                        },
                       ),
                     ),
                   ],
@@ -408,7 +539,7 @@ class _ChigaidanaShelfViewState extends State<ChigaidanaShelfView> {
               ),
             ),
 
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
 
             // Lower Shelf Tier: Pullable Vertical Book Spines
             Expanded(
@@ -433,12 +564,15 @@ class _ChigaidanaShelfViewState extends State<ChigaidanaShelfView> {
                             return Padding(
                               padding: const EdgeInsets.only(right: 12),
                               child: GestureDetector(
-                                onTap: () =>
-                                    setState(() => _focusedBookId = book.id),
+                                onTap: () {
+                                  HapticFeedback.selectionClick();
+                                  setState(() => _focusedBookId = book.id);
+                                },
                                 onDoubleTap: () => widget.onOpenBook(book),
                                 child: AnimatedContainer(
                                   duration: const Duration(milliseconds: 220),
-                                  width: 78,
+                                  curve: Curves.easeOutBack,
+                                  width: 76,
                                   margin: EdgeInsets.only(
                                     top: selected ? 0 : 14,
                                   ),
@@ -517,12 +651,11 @@ class _ChigaidanaShelfViewState extends State<ChigaidanaShelfView> {
                               ),
                             );
                           }),
-                          // + Bind New Volume Slot
                           GestureDetector(
                             key: const Key('shelf_bind_new_btn'),
                             onTap: _openBindDialog,
                             child: Container(
-                              width: 72,
+                              width: 70,
                               margin: const EdgeInsets.only(top: 14),
                               alignment: Alignment.center,
                               decoration: BoxDecoration(
@@ -546,17 +679,13 @@ class _ChigaidanaShelfViewState extends State<ChigaidanaShelfView> {
                         ],
                       ),
                     ),
-                    // Wooden shelf lip
-                    Container(
-                      height: 12,
-                      color: EdoColors.woodLight,
-                    ),
+                    Container(height: 12, color: EdoColors.woodLight),
                   ],
                 ),
               ),
             ),
 
-            const SizedBox(height: 10),
+            const SizedBox(height: 8),
             Align(
               alignment: Alignment.centerRight,
               child: OutlinedButton(

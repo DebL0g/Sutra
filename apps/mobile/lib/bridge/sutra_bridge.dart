@@ -8,7 +8,6 @@ class SutraBridge {
   NativeSutraTransport? _native;
   bool _initialized = false;
 
-  // Fallback preview/test state when native .so/.dll is unavailable (e.g., Flutter Web or unit tests).
   late List<SutraBook> _books;
   late Map<String, List<SpreadBundle>> _entriesByBook;
   String? _mockPassphrase;
@@ -57,10 +56,44 @@ class SutraBridge {
       ),
     ];
 
+    final now = DateTime.now();
+    String dayOffset(int daysAgo) {
+      final d = now.subtract(Duration(days: daysAgo));
+      final m = d.month.toString().padLeft(2, '0');
+      final day = d.day.toString().padLeft(2, '0');
+      return '${d.year}-$m-$day';
+    }
+
+    final eOlder1 = SpreadEntry(
+      id: 'entry-0a',
+      bookId: 'book-daily',
+      entryDate: dayOffset(5),
+      title: 'Cedar Mist on the Morning Walk',
+      dayNarrative: 'Cool air, crisp light along the cedar ridge before the city woke up.',
+      truthNarrative: 'Felt clear-headed and unhurried for the first time all week.',
+      emotions: const [EmotionWeight(kind: 'joy', intensity: 82)],
+      tags: const ['grateful', 'inspired'],
+      isBookmarked: false,
+      rawJson: const {},
+    );
+
+    final eOlder2 = SpreadEntry(
+      id: 'entry-0b',
+      bookId: 'book-daily',
+      entryDate: dayOffset(3),
+      title: 'Overcast Train Window',
+      dayNarrative: 'Watched drizzle streak across the glass while listening to lo-fi koto.',
+      truthNarrative: 'Tired in my bones, yet strangely comforted by the rain.',
+      emotions: const [EmotionWeight(kind: 'exhaustion', intensity: 74)],
+      tags: const ['cozy'],
+      isBookmarked: false,
+      rawJson: const {},
+    );
+
     final e1 = SpreadEntry(
       id: 'entry-1',
       bookId: 'book-daily',
-      entryDate: '2026-12-24',
+      entryDate: dayOffset(1),
       title: 'First Rain Against the Paper Screen',
       dayNarrative:
           'Brewed roasted hojicha early in the morning and listened to rain gather along the eaves. Sketched quiet plans for a pocket Edo journal that syncs cleanly across devices.',
@@ -78,15 +111,15 @@ class SutraBridge {
     final e2 = SpreadEntry(
       id: 'entry-2',
       bookId: 'book-daily',
-      entryDate: '2026-12-25',
+      entryDate: dayOffset(0),
       title: 'Plum Blossoms at Dusk',
       dayNarrative:
           'Opened a fresh thread-bound volume on mobile today. Walked past the courtyard wall as dusk settled into deep indigo and winter plum buds caught the last warm light.',
       truthNarrative:
           'Honestly? A mix of quiet hope and tired determination. Writing both sides down—what happened and how it actually felt—makes the day feel whole.',
       emotions: const [
-        EmotionWeight(kind: 'quiet_hope', intensity: 80),
-        EmotionWeight(kind: 'gratitude', intensity: 64),
+        EmotionWeight(kind: 'gratitude', intensity: 80),
+        EmotionWeight(kind: 'quiet_hope', intensity: 64),
       ],
       tags: const ['grateful', 'cozy', 'inspired'],
       isBookmarked: false,
@@ -96,7 +129,7 @@ class SutraBridge {
     final dreamEntry = SpreadEntry(
       id: 'entry-3',
       bookId: 'book-andon',
-      entryDate: '2026-12-25',
+      entryDate: dayOffset(2),
       title: 'Koi Beneath Thin Ice',
       dayNarrative:
           'Dreamed of a silent courtyard pond lit only by red paper lanterns drifting above dark water.',
@@ -108,16 +141,52 @@ class SutraBridge {
       rawJson: const {},
     );
 
+    final nextYear = now.toUtc().add(const Duration(days: 365)).toIso8601String();
+    final capsuleEntry = SpreadEntry(
+      id: 'entry-capsule',
+      bookId: 'book-unsent',
+      entryDate: dayOffset(0),
+      title: 'Letter to Next Winter',
+      dayNarrative:
+          'Sealed until next winter — remember how quietly hopeful tonight felt.',
+      truthNarrative:
+          'Keep making things with soul and patience.',
+      emotions: const [EmotionWeight(kind: 'quiet_hope', intensity: 88)],
+      tags: const ['grateful'],
+      isBookmarked: true,
+      timeCapsuleUnlockAt: nextYear,
+      rawJson: const {},
+    );
+
     _entriesByBook = {
       'book-daily': [
+        SpreadBundle(entry: eOlder1, attachments: const []),
+        SpreadBundle(entry: eOlder2, attachments: const []),
         SpreadBundle(entry: e1, attachments: const []),
         SpreadBundle(
           entry: e2,
           attachments: const [
             SutraAttachment(
+              id: 'photo-1',
+              entryId: 'entry-2',
+              kind: 'photo_ascii_polaroid',
+              side: 'left_day',
+              title: 'Evening tea · ASCII Photo',
+              blobRef: 'crimson_cat',
+              asciiPayload: 'polaroid',
+            ),
+            SutraAttachment(
+              id: 'voice-1',
+              entryId: 'entry-2',
+              kind: 'voice_memo',
+              side: 'left_day',
+              title: 'Courtyard rain voice memo',
+              durationMs: 24000,
+            ),
+            SutraAttachment(
               id: 'note-1',
               entryId: 'entry-2',
-              kind: 'sticky_note',
+              kind: 'margin_note',
               side: 'left_day',
               title: 'Note to self: steep hojicha for only 45 seconds next time.',
             ),
@@ -127,7 +196,9 @@ class SutraBridge {
       'book-andon': [
         SpreadBundle(entry: dreamEntry, attachments: const []),
       ],
-      'book-unsent': [],
+      'book-unsent': [
+        SpreadBundle(entry: capsuleEntry, attachments: const []),
+      ],
     };
   }
 
@@ -193,7 +264,8 @@ class SutraBridge {
   Future<List<SpreadBundle>> listEntries(String bookId) async {
     await init();
     if (_native != null) {
-      final raw = _native!.call('list_entries', {'book_id': bookId}) as List<dynamic>;
+      final raw =
+          _native!.call('list_entries', {'book_id': bookId}) as List<dynamic>;
       return raw
           .map((e) => SpreadBundle.fromJson(e as Map<String, dynamic>))
           .toList();
@@ -201,17 +273,34 @@ class SutraBridge {
     return List<SpreadBundle>.from(_entriesByBook[bookId] ?? const []);
   }
 
-  Future<SpreadBundle> createEntry(String bookId) async {
+  Future<List<CalendarEntryItem>> listAllCalendarEntries() async {
+    final books = await listBooks();
+    final items = <CalendarEntryItem>[];
+    for (final book in books) {
+      final entries = await listEntries(book.id);
+      for (final bundle in entries) {
+        if (bundle.entry.burnedAt == null) {
+          items.add(CalendarEntryItem(book: book, bundle: bundle));
+        }
+      }
+    }
+    return items;
+  }
+
+  Future<SpreadBundle> createEntry(String bookId, {String? entryDate}) async {
     await init();
     if (_native != null) {
-      final raw = _native!.call('create_entry', {'book_id': bookId}) as Map<String, dynamic>;
+      final raw = _native!.call('create_entry', {
+        'book_id': bookId,
+        'entry_date': ?entryDate,
+      }) as Map<String, dynamic>;
       return SpreadBundle.fromJson(raw);
     }
     final bundle = SpreadBundle(
       entry: SpreadEntry(
         id: 'entry-${++_idSeq}',
         bookId: bookId,
-        entryDate: _todayIso(),
+        entryDate: entryDate ?? _todayIso(),
         title: '',
         dayNarrative: '',
         truthNarrative: '',
@@ -226,13 +315,35 @@ class SutraBridge {
     return bundle;
   }
 
+  Future<SpreadBundle> createTimeCapsule({
+    required String bookId,
+    required String title,
+    required String body,
+    required int daysAhead,
+  }) async {
+    final created = await createEntry(bookId);
+    final unlockAt = DateTime.now()
+        .toUtc()
+        .add(Duration(days: daysAhead.clamp(1, 3650)))
+        .toIso8601String();
+    final sealed = created.entry.copyWith(
+      title: title.trim().isEmpty ? 'Sealed Future Letter' : title.trim(),
+      dayNarrative: body.trim(),
+      timeCapsuleUnlockAt: unlockAt,
+      isBookmarked: true,
+    );
+    return saveEntry(sealed);
+  }
+
   Future<SpreadBundle> saveEntry(SpreadEntry entry) async {
     await init();
     if (_native != null) {
-      final raw = _native!.call('save_entry', entry.toJson()) as Map<String, dynamic>;
+      final raw =
+          _native!.call('save_entry', entry.toJson()) as Map<String, dynamic>;
       return SpreadBundle.fromJson(raw);
     }
-    final list = List<SpreadBundle>.from(_entriesByBook[entry.bookId] ?? const []);
+    final list =
+        List<SpreadBundle>.from(_entriesByBook[entry.bookId] ?? const []);
     final idx = list.indexWhere((b) => b.entry.id == entry.id);
     if (idx >= 0) {
       final updated = list[idx].copyWith(entry: entry);
@@ -246,12 +357,69 @@ class SutraBridge {
     return added;
   }
 
-  Future<SutraAttachment> addNoteSlip(String entryId, String bookId, String text) async {
+  Future<List<SearchHit>> searchEntries(String query) async {
+    await init();
+    final q = query.trim();
+    if (q.isEmpty) return const [];
+    if (_native != null) {
+      final raw = _native!.call('search_entries', {'query': q, 'limit': 25})
+          as List<dynamic>;
+      return raw
+          .map((e) => SearchHit.fromJson(e as Map<String, dynamic>))
+          .toList();
+    }
+    final needle = q.toLowerCase();
+    final hits = <SearchHit>[];
+    for (final entryList in _entriesByBook.values) {
+      for (final b in entryList) {
+        if (b.entry.isSealedCapsule || b.entry.burnedAt != null) continue;
+        final haystack =
+            '${b.entry.title} ${b.entry.dayNarrative} ${b.entry.truthNarrative} ${b.entry.tags.join(' ')}'
+                .toLowerCase();
+        if (haystack.contains(needle)) {
+          final snippet = b.entry.dayNarrative.isNotEmpty
+              ? b.entry.dayNarrative
+              : b.entry.truthNarrative;
+          hits.add(
+            SearchHit(
+              entryId: b.entry.id,
+              bookId: b.entry.bookId,
+              entryDate: b.entry.entryDate,
+              title: b.entry.title.isEmpty ? 'Untitled Leaf' : b.entry.title,
+              snippet: snippet.length > 96
+                  ? '${snippet.substring(0, 96)}…'
+                  : snippet,
+            ),
+          );
+        }
+      }
+    }
+    return hits;
+  }
+
+  Future<bool> burnEntry(String entryId, String bookId,
+      {bool hardWipe = true}) async {
+    await init();
+    if (_native != null) {
+      final raw = _native!.call('burn_entry', {
+        'entry_id': entryId,
+        'hard_wipe': hardWipe,
+      }) as Map<String, dynamic>;
+      return raw['burned'] == true;
+    }
+    final list = List<SpreadBundle>.from(_entriesByBook[bookId] ?? const []);
+    list.removeWhere((b) => b.entry.id == entryId);
+    _entriesByBook[bookId] = list;
+    return true;
+  }
+
+  Future<SutraAttachment> addNoteSlip(
+      String entryId, String bookId, String text) async {
     await init();
     if (_native != null) {
       final raw = _native!.call('add_attachment', {
         'entry_id': entryId,
-        'kind': 'sticky_note',
+        'kind': 'margin_note',
         'side': 'left_day',
         'title': text,
       }) as Map<String, dynamic>;
@@ -260,20 +428,88 @@ class SutraBridge {
     final att = SutraAttachment(
       id: 'note-${++_idSeq}',
       entryId: entryId,
-      kind: 'sticky_note',
+      kind: 'margin_note',
       side: 'left_day',
       title: text,
     );
-    final list = List<SpreadBundle>.from(_entriesByBook[bookId] ?? const []);
-    final idx = list.indexWhere((b) => b.entry.id == entryId);
-    if (idx >= 0) {
-      list[idx] = list[idx].copyWith(attachments: [...list[idx].attachments, att]);
-      _entriesByBook[bookId] = list;
-    }
+    _appendFallbackAttachment(bookId, entryId, att);
     return att;
   }
 
-  Future<void> deleteAttachment(String attachmentId, String entryId, String bookId) async {
+  Future<SutraAttachment> addPhotoMemory({
+    required String entryId,
+    required String bookId,
+    required String caption,
+    required String artId,
+    String style = 'polaroid',
+  }) async {
+    await init();
+    if (_native != null) {
+      final raw = _native!.call('add_attachment', {
+        'entry_id': entryId,
+        'kind': 'photo_ascii_polaroid',
+        'side': 'left_day',
+        'title': caption,
+        'blob_ref': artId,
+        'ascii_payload': style,
+      }) as Map<String, dynamic>;
+      return SutraAttachment.fromJson(raw);
+    }
+    final att = SutraAttachment(
+      id: 'photo-${++_idSeq}',
+      entryId: entryId,
+      kind: 'photo_ascii_polaroid',
+      side: 'left_day',
+      title: caption,
+      blobRef: artId,
+      asciiPayload: style,
+    );
+    _appendFallbackAttachment(bookId, entryId, att);
+    return att;
+  }
+
+  Future<SutraAttachment> addVoiceMemo({
+    required String entryId,
+    required String bookId,
+    required String title,
+    required int durationMs,
+  }) async {
+    await init();
+    if (_native != null) {
+      final raw = _native!.call('add_attachment', {
+        'entry_id': entryId,
+        'kind': 'voice_memo',
+        'side': 'left_day',
+        'title': title,
+        'duration_ms': durationMs,
+      }) as Map<String, dynamic>;
+      return SutraAttachment.fromJson(raw);
+    }
+    final att = SutraAttachment(
+      id: 'voice-${++_idSeq}',
+      entryId: entryId,
+      kind: 'voice_memo',
+      side: 'left_day',
+      title: title,
+      durationMs: durationMs,
+    );
+    _appendFallbackAttachment(bookId, entryId, att);
+    return att;
+  }
+
+  void _appendFallbackAttachment(
+      String bookId, String entryId, SutraAttachment att) {
+    final list = List<SpreadBundle>.from(_entriesByBook[bookId] ?? const []);
+    final idx = list.indexWhere((b) => b.entry.id == entryId);
+    if (idx >= 0) {
+      list[idx] =
+          list[idx].copyWith(attachments: [...list[idx].attachments, att]);
+      _entriesByBook[bookId] = list;
+    }
+  }
+
+  Future<void> deleteAttachment(
+      String attachmentId, String entryId, String bookId) async {
     await init();
     if (_native != null) {
       _native!.call('delete_attachment', {'attachment_id': attachmentId});
@@ -283,7 +519,8 @@ class SutraBridge {
     final idx = list.indexWhere((b) => b.entry.id == entryId);
     if (idx >= 0) {
       list[idx] = list[idx].copyWith(
-        attachments: list[idx].attachments.where((a) => a.id != attachmentId).toList(),
+        attachments:
+            list[idx].attachments.where((a) => a.id != attachmentId).toList(),
       );
       _entriesByBook[bookId] = list;
     }
@@ -292,7 +529,8 @@ class SutraBridge {
   Future<VaultSyncStatus> getVaultStatus() async {
     await init();
     if (_native != null) {
-      final raw = _native!.call('get_vault_and_sync_status', {}) as Map<String, dynamic>;
+      final raw =
+          _native!.call('get_vault_and_sync_status', {}) as Map<String, dynamic>;
       return VaultSyncStatus.fromJson(raw);
     }
     return _mockStatus;
@@ -303,11 +541,13 @@ class SutraBridge {
   ) async {
     await init();
     if (_native != null) {
-      final raw = _native!.call('setup_vault_passphrase', {'passphrase': passphrase})
+      final raw = _native!
+              .call('setup_vault_passphrase', {'passphrase': passphrase})
           as Map<String, dynamic>;
       return (
         recoveryKey: raw['recovery_key'] as String,
-        status: VaultSyncStatus.fromJson(raw['status'] as Map<String, dynamic>),
+        status:
+            VaultSyncStatus.fromJson(raw['status'] as Map<String, dynamic>),
       );
     }
     if (passphrase.trim().length < 8) {
@@ -398,7 +638,9 @@ class SutraBridge {
     if (accountHandle.trim().length < 3 ||
         accountPassword.trim().length < 8 ||
         vaultPassphrase.trim().length < 8) {
-      throw Exception('Handle (3+), password (8+), and vault passphrase (8+) are required');
+      throw Exception(
+        'Handle (3+), password (8+), and vault passphrase (8+) are required',
+      );
     }
     _mockPassphrase = vaultPassphrase;
     _mockStatus = VaultSyncStatus(

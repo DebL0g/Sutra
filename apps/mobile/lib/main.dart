@@ -4,10 +4,12 @@ import 'bridge/sutra_bridge.dart';
 import 'data/edo_art_catalog.dart';
 import 'models/journal_models.dart';
 import 'theme/edo_theme.dart';
+import 'widgets/burn_ritual_sheet.dart';
 import 'widgets/chigaidana_shelf_view.dart';
 import 'widgets/edo_cover_view.dart';
 import 'widgets/edo_journal_view.dart';
 import 'widgets/hd2d_atmosphere.dart';
+import 'widgets/koyomi_calendar_view.dart';
 import 'widgets/vault_sync_sheet.dart';
 
 void main() {
@@ -15,7 +17,7 @@ void main() {
   runApp(const SutraMobileApp());
 }
 
-enum SutraScreenMode { cover, journal, shelf }
+enum SutraScreenMode { cover, journal, shelf, koyomi }
 
 class SutraMobileApp extends StatelessWidget {
   final SutraBridge? bridge;
@@ -74,6 +76,7 @@ class _SutraHomeScreenState extends State<SutraHomeScreen> {
   List<SutraBook> _books = const [];
   SutraBook? _activeBook;
   List<SpreadBundle> _entries = const [];
+  List<CalendarEntryItem> _allCalendarEntries = const [];
   int _activeEntryIndex = 0;
   VaultSyncStatus _vaultStatus = VaultSyncStatus.empty;
 
@@ -106,10 +109,12 @@ class _SutraHomeScreenState extends State<SutraHomeScreen> {
   Future<void> _reloadData() async {
     final books = await _bridge.listBooks();
     final status = await _bridge.getVaultStatus();
+    final calendar = await _bridge.listAllCalendarEntries();
     if (books.isEmpty) {
       if (mounted) {
         setState(() {
           _books = books;
+          _allCalendarEntries = calendar;
           _vaultStatus = status;
           _loading = false;
         });
@@ -130,19 +135,29 @@ class _SutraHomeScreenState extends State<SutraHomeScreen> {
       _books = books;
       _activeBook = selected;
       _entries = entries;
+      _allCalendarEntries = calendar;
       _activeEntryIndex = entries.isEmpty ? 0 : entries.length - 1;
       _vaultStatus = status;
       _loading = false;
     });
   }
 
-  Future<void> _selectBook(SutraBook book, {bool openImmediately = false}) async {
+  Future<void> _selectBook(
+    SutraBook book, {
+    bool openImmediately = false,
+    String? targetEntryId,
+  }) async {
     final entries = await _bridge.listEntries(book.id);
     if (!mounted) return;
+    var nextIdx = entries.isEmpty ? 0 : entries.length - 1;
+    if (targetEntryId != null) {
+      final found = entries.indexWhere((e) => e.entry.id == targetEntryId);
+      if (found >= 0) nextIdx = found;
+    }
     setState(() {
       _activeBook = book;
       _entries = entries;
-      _activeEntryIndex = entries.isEmpty ? 0 : entries.length - 1;
+      _activeEntryIndex = nextIdx;
       if (openImmediately) {
         if (_vaultStatus.vaultInitialized && !_vaultStatus.vaultUnlocked) {
           _openVaultSyncSheet();
@@ -150,6 +165,15 @@ class _SutraHomeScreenState extends State<SutraHomeScreen> {
           _mode = SutraScreenMode.journal;
         }
       }
+    });
+  }
+
+  Future<void> _openKoyomi() async {
+    final calendar = await _bridge.listAllCalendarEntries();
+    if (!mounted) return;
+    setState(() {
+      _allCalendarEntries = calendar;
+      _mode = SutraScreenMode.koyomi;
     });
   }
 
@@ -183,12 +207,164 @@ class _SutraHomeScreenState extends State<SutraHomeScreen> {
     );
   }
 
+  void _openSearchSheet() {
+    final queryCtrl = TextEditingController();
+    var hits = <SearchHit>[];
+
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: EdoColors.washi,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(6)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => SafeArea(
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+              14,
+              14,
+              14,
+              14 + MediaQuery.of(ctx).viewInsets.bottom,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Text(
+                      '🔍 Search All Volumes',
+                      style: TextStyle(
+                        fontFamily: _fontSpec.displayFamily,
+                        color: EdoColors.sumi,
+                        fontSize: 18,
+                      ),
+                    ),
+                    const Spacer(),
+                    IconButton(
+                      onPressed: () => Navigator.of(ctx).pop(),
+                      icon: const Icon(Icons.close, color: EdoColors.sumi),
+                    ),
+                  ],
+                ),
+                TextField(
+                  controller: queryCtrl,
+                  autofocus: true,
+                  decoration: const InputDecoration(
+                    hintText: 'Search words, moods, #tags...',
+                    border: OutlineInputBorder(borderRadius: BorderRadius.zero),
+                    isDense: true,
+                  ),
+                  onChanged: (q) async {
+                    final found = await _bridge.searchEntries(q);
+                    if (ctx.mounted) {
+                      setModalState(() => hits = found);
+                    }
+                  },
+                ),
+                const SizedBox(height: 10),
+                if (hits.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    child: Text(
+                      queryCtrl.text.trim().isEmpty
+                          ? 'Type any word (e.g. "rain", "plum", "hojicha") to search offline FTS5 index.'
+                          : 'No matching leaves found.',
+                      style: TextStyle(
+                        fontFamily: _fontSpec.bodyFamily,
+                        color: EdoColors.sumiMuted,
+                        fontSize: 12,
+                      ),
+                    ),
+                  )
+                else
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 280),
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: hits.length,
+                      itemBuilder: (_, idx) {
+                        final hit = hits[idx];
+                        return InkWell(
+                          onTap: () async {
+                            Navigator.of(ctx).pop();
+                            final book = _books.firstWhere(
+                              (b) => b.id == hit.bookId,
+                              orElse: () => _books.first,
+                            );
+                            await _selectBook(
+                              book,
+                              openImmediately: true,
+                              targetEntryId: hit.entryId,
+                            );
+                          },
+                          child: Container(
+                            margin: const EdgeInsets.only(bottom: 6),
+                            padding: const EdgeInsets.all(8),
+                            decoration: BoxDecoration(
+                              color: EdoColors.washiWarm,
+                              border: Border.all(color: EdoColors.sumi),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '${hit.entryDate} · ${hit.title}',
+                                  style: TextStyle(
+                                    fontFamily: _fontSpec.displayFamily,
+                                    color: EdoColors.sumi,
+                                    fontSize: 13.5,
+                                  ),
+                                ),
+                                Text(
+                                  hit.snippet,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontFamily: _fontSpec.bodyFamily,
+                                    color: EdoColors.sumiSoft,
+                                    fontSize: 11,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openBurnRitual() async {
+    if (_activeBook == null || _entries.isEmpty) return;
+    final current = _entries[_activeEntryIndex].entry;
+    await showModalBottomSheet<bool>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (_) => BurnRitualSheet(
+        entryTitle: current.title,
+        fontSpec: _fontSpec,
+        onConfirmBurn: () async {
+          await _bridge.burnEntry(current.id, _activeBook!.id, hardWipe: true);
+          await _reloadData();
+        },
+      ),
+    );
+  }
+
   EdoArtwork _artForBook(SutraBook book) {
     return _bookArt[book.id] ?? defaultArtworkForBook(book.sortOrder);
   }
 
   EdoArtwork _artForEntry(String entryId, SutraBook book) {
-    return _entryArt[entryId] ?? artworkById('tea_spirit');
+    return _entryArt[entryId] ?? artworkById('great_wave');
   }
 
   @override
@@ -215,8 +391,10 @@ class _SutraHomeScreenState extends State<SutraHomeScreen> {
           entryCount: _entries.length,
           fontSpec: _fontSpec,
           vaultStatus: _vaultStatus,
+          animate: widget.animateAtmosphere,
           onOpenBook: _handleOpenBook,
           onOpenShelf: () => setState(() => _mode = SutraScreenMode.shelf),
+          onOpenKoyomi: _openKoyomi,
           onOpenSync: _openVaultSyncSheet,
           onSelectArtwork: (art) => setState(() => _bookArt[book.id] = art),
         );
@@ -233,32 +411,64 @@ class _SutraHomeScreenState extends State<SutraHomeScreen> {
           vaultStatus: _vaultStatus,
           onCloseBook: () => setState(() => _mode = SutraScreenMode.cover),
           onOpenShelf: () => setState(() => _mode = SutraScreenMode.shelf),
+          onOpenKoyomi: _openKoyomi,
           onOpenSync: _openVaultSyncSheet,
           onChangeFont: (preset) => setState(() => _fontPreset = preset),
           onChangeEntryArt: (art) => setState(() => _entryArt[currentId] = art),
           onSelectEntryIndex: (i) => setState(() => _activeEntryIndex = i),
           onCreateEntry: () async {
             final created = await _bridge.createEntry(book.id);
+            final calendar = await _bridge.listAllCalendarEntries();
             if (!mounted) return;
             setState(() {
               _entries = [..._entries, created];
+              _allCalendarEntries = calendar;
               _activeEntryIndex = _entries.length - 1;
             });
           },
           onSaveEntry: (entry) async {
             final saved = await _bridge.saveEntry(entry);
+            final calendar = await _bridge.listAllCalendarEntries();
             if (!mounted) return;
             setState(() {
               final next = List<SpreadBundle>.from(_entries);
               final idx = next.indexWhere((b) => b.entry.id == saved.entry.id);
               if (idx >= 0) next[idx] = saved;
               _entries = next;
+              _allCalendarEntries = calendar;
             });
           },
           onAddNoteSlip: (text) async {
             if (_entries.isEmpty) return;
             final entryId = _entries[_activeEntryIndex].entry.id;
             await _bridge.addNoteSlip(entryId, book.id, text);
+            final refreshed = await _bridge.listEntries(book.id);
+            if (!mounted) return;
+            setState(() => _entries = refreshed);
+          },
+          onAddPhoto: (caption, artId, style) async {
+            if (_entries.isEmpty) return;
+            final entryId = _entries[_activeEntryIndex].entry.id;
+            await _bridge.addPhotoMemory(
+              entryId: entryId,
+              bookId: book.id,
+              caption: caption,
+              artId: artId,
+              style: style,
+            );
+            final refreshed = await _bridge.listEntries(book.id);
+            if (!mounted) return;
+            setState(() => _entries = refreshed);
+          },
+          onAddVoiceMemo: (title, durationMs) async {
+            if (_entries.isEmpty) return;
+            final entryId = _entries[_activeEntryIndex].entry.id;
+            await _bridge.addVoiceMemo(
+              entryId: entryId,
+              bookId: book.id,
+              title: title,
+              durationMs: durationMs,
+            );
             final refreshed = await _bridge.listEntries(book.id);
             if (!mounted) return;
             setState(() => _entries = refreshed);
@@ -271,6 +481,7 @@ class _SutraHomeScreenState extends State<SutraHomeScreen> {
             if (!mounted) return;
             setState(() => _entries = refreshed);
           },
+          onOpenBurnRitual: _openBurnRitual,
         );
 
       case SutraScreenMode.shelf:
@@ -280,8 +491,11 @@ class _SutraHomeScreenState extends State<SutraHomeScreen> {
           bookArtMap: _bookArt,
           fontSpec: _fontSpec,
           moonlit: _moonlit,
+          animate: widget.animateAtmosphere,
           vaultStatus: _vaultStatus,
           onToggleMoonlit: () => setState(() => _moonlit = !_moonlit),
+          onOpenSearch: _openSearchSheet,
+          onOpenKoyomi: _openKoyomi,
           onOpenSync: _openVaultSyncSheet,
           onBackToBook: () => setState(() => _mode = SutraScreenMode.cover),
           onOpenBook: (picked) => _selectBook(picked, openImmediately: true),
@@ -293,6 +507,29 @@ class _SutraHomeScreenState extends State<SutraHomeScreen> {
             );
             await _reloadData();
             await _selectBook(created, openImmediately: true);
+          },
+        );
+
+      case SutraScreenMode.koyomi:
+        return KoyomiCalendarView(
+          allEntries: _allCalendarEntries,
+          books: _books,
+          fontSpec: _fontSpec,
+          onBack: () => setState(() => _mode = SutraScreenMode.cover),
+          onOpenSearch: _openSearchSheet,
+          onJumpToEntry: (targetBook, entryId) => _selectBook(
+            targetBook,
+            openImmediately: true,
+            targetEntryId: entryId,
+          ),
+          onSealTimeCapsule: (bookId, title, body, daysAhead) async {
+            await _bridge.createTimeCapsule(
+              bookId: bookId,
+              title: title,
+              body: body,
+              daysAhead: daysAhead,
+            );
+            await _reloadData();
           },
         );
     }

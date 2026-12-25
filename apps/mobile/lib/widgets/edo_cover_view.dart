@@ -1,18 +1,21 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../data/edo_art_catalog.dart';
 import '../models/journal_models.dart';
 import '../theme/edo_theme.dart';
 
-/// Interactive 3D tilt-on-drag physical thread-bound Edo book cover for Android touch.
+/// Interactive 3D tilt-on-drag + 3D hinge-unfold physical thread-bound Edo book cover.
 class EdoCoverView extends StatefulWidget {
   final SutraBook book;
   final EdoArtwork artwork;
   final int entryCount;
   final InkFontSpec fontSpec;
   final VaultSyncStatus vaultStatus;
+  final bool animate;
   final VoidCallback onOpenBook;
   final VoidCallback onOpenShelf;
+  final VoidCallback onOpenKoyomi;
   final VoidCallback onOpenSync;
   final ValueChanged<EdoArtwork> onSelectArtwork;
 
@@ -23,8 +26,10 @@ class EdoCoverView extends StatefulWidget {
     required this.entryCount,
     required this.fontSpec,
     required this.vaultStatus,
+    this.animate = true,
     required this.onOpenBook,
     required this.onOpenShelf,
+    required this.onOpenKoyomi,
     required this.onOpenSync,
     required this.onSelectArtwork,
   });
@@ -33,9 +38,42 @@ class EdoCoverView extends StatefulWidget {
   State<EdoCoverView> createState() => _EdoCoverViewState();
 }
 
-class _EdoCoverViewState extends State<EdoCoverView> {
+class _EdoCoverViewState extends State<EdoCoverView>
+    with SingleTickerProviderStateMixin {
   double _tiltX = 0;
   double _tiltY = 0;
+  late final AnimationController _unfoldCtrl;
+  bool _unfolding = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _unfoldCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 340),
+    );
+  }
+
+  @override
+  void dispose() {
+    _unfoldCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _triggerUnfoldOpen() async {
+    if (_unfolding) return;
+    HapticFeedback.lightImpact();
+    if (!widget.animate) {
+      widget.onOpenBook();
+      return;
+    }
+    setState(() => _unfolding = true);
+    await _unfoldCtrl.forward(from: 0);
+    if (!mounted) return;
+    widget.onOpenBook();
+    _unfoldCtrl.reset();
+    if (mounted) setState(() => _unfolding = false);
+  }
 
   Color get _fabricColor {
     switch (widget.book.coverFabric) {
@@ -59,7 +97,7 @@ class _EdoCoverViewState extends State<EdoCoverView> {
       builder: (ctx) {
         return SafeArea(
           child: SizedBox(
-            height: MediaQuery.of(ctx).size.height * 0.72,
+            height: MediaQuery.of(ctx).size.height * 0.76,
             child: Column(
               children: [
                 Container(
@@ -102,11 +140,11 @@ class _EdoCoverViewState extends State<EdoCoverView> {
                               ),
                             ),
                             Text(
-                              '15 SHIORI HIGH-RENDER COLORED ASCII WORKS',
+                              '15 UNCROPPED 0.84 SHIORI ASCII PLATES',
                               style: TextStyle(
                                 fontFamily: widget.fontSpec.uiFamily,
                                 color: EdoColors.sumiMuted,
-                                fontSize: 9,
+                                fontSize: 8.5,
                               ),
                             ),
                           ],
@@ -127,7 +165,7 @@ class _EdoCoverViewState extends State<EdoCoverView> {
                       crossAxisCount: 3,
                       mainAxisSpacing: 10,
                       crossAxisSpacing: 10,
-                      childAspectRatio: 0.74,
+                      childAspectRatio: 0.72,
                     ),
                     itemCount: kEdoArtworks.length,
                     itemBuilder: (context, index) {
@@ -135,6 +173,7 @@ class _EdoCoverViewState extends State<EdoCoverView> {
                       final selected = art.id == widget.artwork.id;
                       return GestureDetector(
                         onTap: () {
+                          HapticFeedback.selectionClick();
                           widget.onSelectArtwork(art);
                           Navigator.of(ctx).pop();
                         },
@@ -151,11 +190,15 @@ class _EdoCoverViewState extends State<EdoCoverView> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
+                              // Exact 0.84 full cover print (zero left/right slicing!)
                               Expanded(
-                                child: Image.asset(
-                                  art.thumbAsset,
-                                  fit: BoxFit.cover,
-                                  filterQuality: FilterQuality.medium,
+                                child: AspectRatio(
+                                  aspectRatio: kCoverAspectRatio,
+                                  child: Image.asset(
+                                    art.coverAsset,
+                                    fit: BoxFit.contain,
+                                    filterQuality: FilterQuality.medium,
+                                  ),
                                 ),
                               ),
                               Container(
@@ -171,7 +214,7 @@ class _EdoCoverViewState extends State<EdoCoverView> {
                                   style: TextStyle(
                                     fontFamily: widget.fontSpec.bodyFamily,
                                     color: EdoColors.washi,
-                                    fontSize: 10,
+                                    fontSize: 9.5,
                                   ),
                                 ),
                               ),
@@ -197,10 +240,9 @@ class _EdoCoverViewState extends State<EdoCoverView> {
 
     return SafeArea(
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(18, 12, 18, 14),
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
         child: Column(
           children: [
-            // Subtle top brand bar
             Row(
               children: [
                 Text(
@@ -234,13 +276,13 @@ class _EdoCoverViewState extends State<EdoCoverView> {
                   ),
               ],
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
 
-            // 3D Tilt-on-Drag Physical Edo Book Cover
+            // 3D Tilt-on-Drag + 3D Hinge-Unfold Physical Edo Book Cover
             Expanded(
               child: Center(
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 360),
+                  constraints: const BoxConstraints(maxWidth: 356),
                   child: GestureDetector(
                     onPanUpdate: (details) {
                       setState(() {
@@ -250,21 +292,36 @@ class _EdoCoverViewState extends State<EdoCoverView> {
                             .clamp(-0.14, 0.14);
                       });
                     },
-                    onPanEnd: (_) {
+                    onPanEnd: (details) {
+                      final vx = details.velocity.pixelsPerSecond.dx;
                       setState(() {
                         _tiltX = 0;
                         _tiltY = 0;
                       });
+                      if (vx < -320) {
+                        _triggerUnfoldOpen();
+                      }
                     },
-                    onTap: widget.onOpenBook,
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 180),
-                      curve: Curves.easeOut,
-                      transformAlignment: Alignment.center,
-                      transform: Matrix4.identity()
-                        ..setEntry(3, 2, 0.0014)
-                        ..rotateX(_tiltX)
-                        ..rotateY(_tiltY),
+                    onTap: _triggerUnfoldOpen,
+                    child: AnimatedBuilder(
+                      animation: _unfoldCtrl,
+                      builder: (context, child) {
+                        final hingeAngle =
+                            Curves.easeInOutCubic.transform(_unfoldCtrl.value) *
+                                -1.25;
+                        return AnimatedContainer(
+                          duration: const Duration(milliseconds: 160),
+                          curve: Curves.easeOut,
+                          transformAlignment: _unfolding
+                              ? Alignment.centerLeft
+                              : Alignment.center,
+                          transform: Matrix4.identity()
+                            ..setEntry(3, 2, 0.0014)
+                            ..rotateX(_unfolding ? 0 : _tiltX)
+                            ..rotateY(_unfolding ? hingeAngle : _tiltY),
+                          child: child,
+                        );
+                      },
                       child: _buildPhysicalBookCover(isLocked),
                     ),
                   ),
@@ -272,11 +329,11 @@ class _EdoCoverViewState extends State<EdoCoverView> {
               ),
             ),
 
-            const SizedBox(height: 14),
+            const SizedBox(height: 12),
 
-            // Floating Woodblock Action Dock
+            // Floating Woodblock Action Dock (responsive across narrow phones)
             Container(
-              padding: const EdgeInsets.all(6),
+              padding: const EdgeInsets.all(5),
               decoration: BoxDecoration(
                 color: EdoColors.washi,
                 border: Border.all(color: EdoColors.sumi, width: 1.5),
@@ -291,38 +348,48 @@ class _EdoCoverViewState extends State<EdoCoverView> {
               child: Row(
                 children: [
                   _DockButton(
-                    label: '書架 Shelf',
+                    key: const Key('cover_shelf_btn'),
+                    label: '書架',
                     fontFamily: widget.fontSpec.bodyFamily,
                     onTap: widget.onOpenShelf,
                   ),
-                  const SizedBox(width: 6),
+                  const SizedBox(width: 5),
+                  _DockButton(
+                    key: const Key('cover_koyomi_btn'),
+                    label: '暦 Cal',
+                    fontFamily: widget.fontSpec.bodyFamily,
+                    onTap: widget.onOpenKoyomi,
+                  ),
+                  const SizedBox(width: 5),
                   _DockButton(
                     label: '波 Art',
                     fontFamily: widget.fontSpec.bodyFamily,
                     onTap: () => _openArtPicker(context),
                   ),
-                  const SizedBox(width: 6),
+                  const SizedBox(width: 5),
                   _DockButton(
-                    label: isLocked ? '鎖 Unlock' : '雲 Sync',
+                    label: isLocked ? '鎖' : '雲 Sync',
                     fontFamily: widget.fontSpec.bodyFamily,
                     highlight: isLocked || widget.vaultStatus.syncConnected,
                     onTap: widget.onOpenSync,
                   ),
-                  const SizedBox(width: 6),
+                  const SizedBox(width: 5),
                   Expanded(
                     child: InkWell(
                       key: const Key('cover_open_btn'),
-                      onTap: widget.onOpenBook,
+                      onTap: _triggerUnfoldOpen,
                       child: Container(
-                        height: 38,
+                        height: 36,
                         alignment: Alignment.center,
                         color: EdoColors.sumi,
                         child: Text(
                           isLocked ? '鎖 Open' : 'Open →',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             fontFamily: widget.fontSpec.displayFamily,
                             color: EdoColors.washi,
-                            fontSize: 15,
+                            fontSize: 14,
                           ),
                         ),
                       ),
@@ -339,11 +406,10 @@ class _EdoCoverViewState extends State<EdoCoverView> {
 
   Widget _buildPhysicalBookCover(bool isLocked) {
     return AspectRatio(
-      aspectRatio: 0.72,
+      aspectRatio: 0.70,
       child: Stack(
         clipBehavior: Clip.none,
         children: [
-          // Page block edge on the right & bottom for 3D thickness
           Positioned(
             top: 8,
             right: -8,
@@ -368,7 +434,6 @@ class _EdoCoverViewState extends State<EdoCoverView> {
               ),
             ),
           ),
-          // Main Fabric Cover
           Container(
             decoration: BoxDecoration(
               color: _fabricColor,
@@ -385,7 +450,7 @@ class _EdoCoverViewState extends State<EdoCoverView> {
               children: [
                 // Watoji 4-hole stitched spine
                 Container(
-                  width: 34,
+                  width: 30,
                   decoration: const BoxDecoration(
                     color: Color(0xFF3E291C),
                     border: Border(
@@ -420,21 +485,20 @@ class _EdoCoverViewState extends State<EdoCoverView> {
                 // Cover face content
                 Expanded(
                   child: Padding(
-                    padding: const EdgeInsets.fromLTRB(10, 10, 10, 10),
+                    padding: const EdgeInsets.fromLTRB(9, 9, 9, 9),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        // Daisen Title Slip + Vermilion Kanji Chop
                         Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Expanded(
                               child: Container(
                                 padding: const EdgeInsets.fromLTRB(
-                                  10,
-                                  7,
-                                  10,
-                                  7,
+                                  9,
+                                  6,
+                                  9,
+                                  6,
                                 ),
                                 decoration: BoxDecoration(
                                   color: EdoColors.washi,
@@ -451,11 +515,10 @@ class _EdoCoverViewState extends State<EdoCoverView> {
                                       style: TextStyle(
                                         fontFamily: widget.fontSpec.uiFamily,
                                         color: EdoColors.vermilion,
-                                        fontSize: 8.5,
+                                        fontSize: 8,
                                         letterSpacing: 1.0,
                                       ),
                                     ),
-                                    const SizedBox(height: 2),
                                     Text(
                                       widget.book.title,
                                       maxLines: 1,
@@ -464,7 +527,7 @@ class _EdoCoverViewState extends State<EdoCoverView> {
                                         fontFamily:
                                             widget.fontSpec.displayFamily,
                                         color: EdoColors.sumi,
-                                        fontSize: 18,
+                                        fontSize: 17,
                                         height: 1.15,
                                       ),
                                     ),
@@ -475,19 +538,19 @@ class _EdoCoverViewState extends State<EdoCoverView> {
                                       style: TextStyle(
                                         fontFamily: widget.fontSpec.bodyFamily,
                                         color: EdoColors.sumiSoft,
-                                        fontSize: 10.5,
+                                        fontSize: 10,
                                       ),
                                     ),
                                   ],
                                 ),
                               ),
                             ),
-                            const SizedBox(width: 8),
+                            const SizedBox(width: 7),
                             Column(
                               children: [
                                 Container(
-                                  width: 34,
-                                  height: 34,
+                                  width: 32,
+                                  height: 32,
                                   alignment: Alignment.center,
                                   decoration: BoxDecoration(
                                     color: EdoColors.indigoDeep,
@@ -501,11 +564,11 @@ class _EdoCoverViewState extends State<EdoCoverView> {
                                     style: TextStyle(
                                       fontFamily: widget.fontSpec.displayFamily,
                                       color: EdoColors.vermilion,
-                                      fontSize: 18,
+                                      fontSize: 17,
                                     ),
                                   ),
                                 ),
-                                const SizedBox(height: 5),
+                                const SizedBox(height: 4),
                                 Container(
                                   padding: const EdgeInsets.symmetric(
                                     horizontal: 5,
@@ -517,7 +580,7 @@ class _EdoCoverViewState extends State<EdoCoverView> {
                                     style: TextStyle(
                                       fontFamily: widget.fontSpec.bodyFamily,
                                       color: EdoColors.washi,
-                                      fontSize: 9,
+                                      fontSize: 8.5,
                                     ),
                                   ),
                                 ),
@@ -525,98 +588,105 @@ class _EdoCoverViewState extends State<EdoCoverView> {
                             ),
                           ],
                         ),
-                        const SizedBox(height: 10),
+                        const SizedBox(height: 8),
 
-                        // High-Render Colored ASCII Masterpiece Inset
+                        // Exact 0.84 Shiori High-Render Colored ASCII Frame (zero clipping!)
                         Expanded(
-                          child: Container(
-                            decoration: BoxDecoration(
-                              color: EdoColors.sumi,
-                              border: Border.all(
-                                color: EdoColors.sumi,
-                                width: 1.6,
-                              ),
-                            ),
-                            child: Stack(
-                              fit: StackFit.expand,
-                              children: [
-                                Image.asset(
-                                  widget.artwork.coverAsset,
-                                  fit: BoxFit.cover,
-                                  filterQuality: FilterQuality.medium,
-                                ),
-                                Positioned(
-                                  left: 0,
-                                  right: 0,
-                                  bottom: 0,
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 8,
-                                      vertical: 6,
-                                    ),
-                                    color: EdoColors.sumi.withValues(alpha: 0.86),
-                                    child: Row(
-                                      children: [
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 5,
-                                            vertical: 1,
-                                          ),
-                                          color: EdoColors.vermilion,
-                                          child: Text(
-                                            widget.artwork.kanji,
-                                            style: TextStyle(
-                                              fontFamily:
-                                                  widget.fontSpec.displayFamily,
-                                              color: EdoColors.washi,
-                                              fontSize: 10,
-                                            ),
-                                          ),
-                                        ),
-                                        const SizedBox(width: 6),
-                                        Expanded(
-                                          child: Text(
-                                            widget.artwork.title,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(
-                                              fontFamily:
-                                                  widget.fontSpec.bodyFamily,
-                                              color: EdoColors.washi,
-                                              fontSize: 11,
-                                            ),
-                                          ),
-                                        ),
-                                        Text(
-                                          widget.artwork.artist,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontFamily:
-                                                widget.fontSpec.bodyFamily,
-                                            color: EdoColors.washiWarm
-                                                .withValues(alpha: 0.72),
-                                            fontSize: 9.5,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
+                          child: Center(
+                            child: AspectRatio(
+                              aspectRatio: kCoverAspectRatio,
+                              child: Container(
+                                decoration: BoxDecoration(
+                                  color: EdoColors.sumi,
+                                  border: Border.all(
+                                    color: EdoColors.sumi,
+                                    width: 1.6,
                                   ),
                                 ),
-                              ],
+                                child: Stack(
+                                  fit: StackFit.expand,
+                                  children: [
+                                    Image.asset(
+                                      widget.artwork.coverAsset,
+                                      fit: BoxFit.contain,
+                                      filterQuality: FilterQuality.medium,
+                                    ),
+                                    Positioned(
+                                      left: 0,
+                                      right: 0,
+                                      bottom: 0,
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 7,
+                                          vertical: 5,
+                                        ),
+                                        color: EdoColors.sumi
+                                            .withValues(alpha: 0.86),
+                                        child: Row(
+                                          children: [
+                                            Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                horizontal: 5,
+                                                vertical: 1,
+                                              ),
+                                              color: EdoColors.vermilion,
+                                              child: Text(
+                                                widget.artwork.kanji,
+                                                style: TextStyle(
+                                                  fontFamily: widget
+                                                      .fontSpec.displayFamily,
+                                                  color: EdoColors.washi,
+                                                  fontSize: 9.5,
+                                                ),
+                                              ),
+                                            ),
+                                            const SizedBox(width: 6),
+                                            Expanded(
+                                              child: Text(
+                                                widget.artwork.title,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontFamily: widget
+                                                      .fontSpec.bodyFamily,
+                                                  color: EdoColors.washi,
+                                                  fontSize: 10.5,
+                                                ),
+                                              ),
+                                            ),
+                                            Text(
+                                              widget.artwork.artist,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                fontFamily:
+                                                    widget.fontSpec.bodyFamily,
+                                                color: EdoColors.washiWarm
+                                                    .withValues(alpha: 0.72),
+                                                fontSize: 9,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
                             ),
                           ),
                         ),
-                        const SizedBox(height: 8),
+                        const SizedBox(height: 6),
                         Center(
                           child: Text(
                             isLocked
                                 ? 'Vault locked · Tap to enter passphrase'
-                                : 'Tap cover or tilt to unfold leaf',
+                                : '← Swipe edge or tap to unfold leaf',
                             style: TextStyle(
                               fontFamily: widget.fontSpec.bodyFamily,
                               color: EdoColors.washi.withValues(alpha: 0.75),
-                              fontSize: 10.5,
+                              fontSize: 10,
                             ),
                           ),
                         ),
@@ -627,16 +697,15 @@ class _EdoCoverViewState extends State<EdoCoverView> {
               ],
             ),
           ),
-          // Brass corner guards & clasp
           Positioned(
             top: 0,
             right: 0,
-            child: Container(width: 14, height: 14, color: EdoColors.brass),
+            child: Container(width: 13, height: 13, color: EdoColors.brass),
           ),
           Positioned(
             bottom: 0,
             right: 0,
-            child: Container(width: 14, height: 14, color: EdoColors.brass),
+            child: Container(width: 13, height: 13, color: EdoColors.brass),
           ),
           Positioned(
             right: -4,
@@ -644,8 +713,8 @@ class _EdoCoverViewState extends State<EdoCoverView> {
             bottom: 0,
             child: Center(
               child: Container(
-                width: 10,
-                height: 36,
+                width: 9,
+                height: 34,
                 decoration: BoxDecoration(
                   color: EdoColors.washi,
                   border: Border.all(color: EdoColors.vermilion, width: 1.5),
@@ -666,6 +735,7 @@ class _DockButton extends StatelessWidget {
   final VoidCallback onTap;
 
   const _DockButton({
+    super.key,
     required this.label,
     required this.fontFamily,
     this.highlight = false,
@@ -677,8 +747,8 @@ class _DockButton extends StatelessWidget {
     return InkWell(
       onTap: onTap,
       child: Container(
-        height: 38,
-        padding: const EdgeInsets.symmetric(horizontal: 8),
+        height: 36,
+        padding: const EdgeInsets.symmetric(horizontal: 7),
         alignment: Alignment.center,
         decoration: BoxDecoration(
           color: highlight ? EdoColors.washiNote : EdoColors.washi,
@@ -692,7 +762,7 @@ class _DockButton extends StatelessWidget {
           style: TextStyle(
             fontFamily: fontFamily,
             color: EdoColors.sumi,
-            fontSize: 11.5,
+            fontSize: 11,
           ),
         ),
       ),

@@ -1,11 +1,18 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../data/edo_art_catalog.dart';
 import '../models/journal_models.dart';
 import '../theme/edo_theme.dart';
 
-/// Mobile tactile page-turn journal: swipe horizontally (with 3D page-curl perspective)
-/// between Page 1 ("昼 The Day") and Page 2 ("心 How Today Felt").
+/// Mobile tactile page-turn journal:
+/// - Exact 2.24 banner framing + per-artwork focal point + tap-to-view full 0.84 print lightbox
+/// - 3D paper-turn perspective + spine crease shadow + haptic feedback
+/// - Tilted Photo Memory Polaroid/ASCII cards, Voice Memo Scroll Slips with animated waveform,
+///   Margin Note Slips, Hanko Mood Stamp press animation, and Burn-to-Ash trigger.
 class EdoJournalView extends StatefulWidget {
   final SutraBook book;
   final List<SpreadBundle> entries;
@@ -15,6 +22,7 @@ class EdoJournalView extends StatefulWidget {
   final VaultSyncStatus vaultStatus;
   final VoidCallback onCloseBook;
   final VoidCallback onOpenShelf;
+  final VoidCallback onOpenKoyomi;
   final VoidCallback onOpenSync;
   final ValueChanged<InkFontPreset> onChangeFont;
   final ValueChanged<EdoArtwork> onChangeEntryArt;
@@ -22,7 +30,10 @@ class EdoJournalView extends StatefulWidget {
   final VoidCallback onCreateEntry;
   final ValueChanged<SpreadEntry> onSaveEntry;
   final ValueChanged<String> onAddNoteSlip;
+  final void Function(String caption, String artId, String style) onAddPhoto;
+  final void Function(String title, int durationMs) onAddVoiceMemo;
   final ValueChanged<String> onDeleteAttachment;
+  final VoidCallback onOpenBurnRitual;
 
   const EdoJournalView({
     super.key,
@@ -34,6 +45,7 @@ class EdoJournalView extends StatefulWidget {
     required this.vaultStatus,
     required this.onCloseBook,
     required this.onOpenShelf,
+    required this.onOpenKoyomi,
     required this.onOpenSync,
     required this.onChangeFont,
     required this.onChangeEntryArt,
@@ -41,21 +53,31 @@ class EdoJournalView extends StatefulWidget {
     required this.onCreateEntry,
     required this.onSaveEntry,
     required this.onAddNoteSlip,
+    required this.onAddPhoto,
+    required this.onAddVoiceMemo,
     required this.onDeleteAttachment,
+    required this.onOpenBurnRitual,
   });
 
   @override
   State<EdoJournalView> createState() => _EdoJournalViewState();
 }
 
-class _EdoJournalViewState extends State<EdoJournalView> {
+class _EdoJournalViewState extends State<EdoJournalView>
+    with SingleTickerProviderStateMixin {
   late final PageController _pageController;
   late TextEditingController _titleCtrl;
   late TextEditingController _dayCtrl;
   late TextEditingController _truthCtrl;
+  late final AnimationController _stampCtrl;
+
   double _pageOffset = 0.0;
-  int _activeSide = 0; // 0 = The Day, 1 = How Today Felt
+  int _activeSide = 0;
   bool _savedBadge = true;
+  String? _justStampedMood;
+  String? _playingVoiceId;
+  Timer? _voicePlayTimer;
+  int _voiceTick = 0;
 
   SpreadBundle? get _bundle =>
       widget.entries.isEmpty ? null : widget.entries[widget.activeIndex];
@@ -63,6 +85,10 @@ class _EdoJournalViewState extends State<EdoJournalView> {
   @override
   void initState() {
     super.initState();
+    _stampCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 340),
+    );
     _pageController = PageController()
       ..addListener(() {
         if (!mounted) return;
@@ -93,6 +119,8 @@ class _EdoJournalViewState extends State<EdoJournalView> {
 
   @override
   void dispose() {
+    _voicePlayTimer?.cancel();
+    _stampCtrl.dispose();
     _pageController.dispose();
     _titleCtrl.dispose();
     _dayCtrl.dispose();
@@ -118,11 +146,116 @@ class _EdoJournalViewState extends State<EdoJournalView> {
   }
 
   void _jumpToSide(int side) {
+    HapticFeedback.selectionClick();
     setState(() => _activeSide = side);
     _pageController.animateToPage(
       side,
       duration: const Duration(milliseconds: 280),
       curve: Curves.easeOutCubic,
+    );
+  }
+
+  void _stampMood(MoodChopSpec chop) {
+    HapticFeedback.mediumImpact();
+    setState(() => _justStampedMood = chop.emotionKind);
+    _stampCtrl.forward(from: 0);
+    _commitEdits(
+      emotions: [EmotionWeight(kind: chop.emotionKind, intensity: 80)],
+    );
+  }
+
+  void _toggleVoicePlayback(String voiceId) {
+    HapticFeedback.selectionClick();
+    if (_playingVoiceId == voiceId) {
+      _voicePlayTimer?.cancel();
+      setState(() => _playingVoiceId = null);
+      return;
+    }
+    _voicePlayTimer?.cancel();
+    setState(() {
+      _playingVoiceId = voiceId;
+      _voiceTick = 0;
+    });
+    _voicePlayTimer = Timer.periodic(const Duration(milliseconds: 220), (t) {
+      if (!mounted) {
+        t.cancel();
+        return;
+      }
+      setState(() {
+        _voiceTick++;
+        if (_voiceTick >= 24) {
+          _playingVoiceId = null;
+          t.cancel();
+        }
+      });
+    });
+  }
+
+  void _openFullPlateLightbox() {
+    showDialog<void>(
+      context: context,
+      barrierColor: const Color(0xDD0D0B0A),
+      builder: (ctx) => Dialog(
+        backgroundColor: Colors.transparent,
+        insetPadding: const EdgeInsets.all(18),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            AspectRatio(
+              aspectRatio: kCoverAspectRatio,
+              child: Container(
+                decoration: BoxDecoration(
+                  color: EdoColors.sumi,
+                  border: Border.all(color: EdoColors.brass, width: 2),
+                ),
+                child: Image.asset(
+                  widget.entryArtwork.coverAsset,
+                  fit: BoxFit.contain,
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: EdoColors.washi,
+                border: Border.all(color: EdoColors.sumi),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '${widget.entryArtwork.kanji} · ${widget.entryArtwork.title}',
+                          style: TextStyle(
+                            fontFamily: widget.fontSpec.displayFamily,
+                            color: EdoColors.sumi,
+                            fontSize: 15,
+                          ),
+                        ),
+                        Text(
+                          '${widget.entryArtwork.artist} · ${widget.entryArtwork.year}',
+                          style: TextStyle(
+                            fontFamily: widget.fontSpec.bodyFamily,
+                            color: EdoColors.sumiSoft,
+                            fontSize: 11,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () => Navigator.of(ctx).pop(),
+                    child: const Text('Close'),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -176,6 +309,203 @@ class _EdoJournalViewState extends State<EdoJournalView> {
     );
   }
 
+  void _promptAddPhotoMemory() {
+    final capCtrl = TextEditingController(text: 'Quiet evening moment');
+    var selectedArt = kEdoArtworks[1].id;
+    var style = 'polaroid';
+
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => AlertDialog(
+          backgroundColor: EdoColors.washi,
+          shape: const RoundedRectangleBorder(
+            side: BorderSide(color: EdoColors.sumi, width: 1.5),
+          ),
+          title: Text(
+            'Pin Photo Memory',
+            style: TextStyle(
+              fontFamily: widget.fontSpec.displayFamily,
+              color: EdoColors.sumi,
+            ),
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextField(
+                  controller: capCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Memory Caption',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 6,
+                  children: const ['polaroid', 'ascii', 'ink_wash'].map((s) {
+                    return ChoiceChip(
+                      label: Text(s == 'ink_wash' ? 'Ink Wash' : s.toUpperCase()),
+                      selected: style == s,
+                      onSelected: (_) => setModalState(() => style = s),
+                    );
+                  }).toList(),
+                ),
+                const SizedBox(height: 10),
+                SizedBox(
+                  height: 76,
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    children: kEdoArtworks.take(8).map((art) {
+                      final active = art.id == selectedArt;
+                      return GestureDetector(
+                        onTap: () => setModalState(() => selectedArt = art.id),
+                        child: Container(
+                          width: 90,
+                          margin: const EdgeInsets.only(right: 6),
+                          decoration: BoxDecoration(
+                            border: Border.all(
+                              color: active
+                                  ? EdoColors.vermilion
+                                  : EdoColors.sumi,
+                              width: active ? 2.2 : 1,
+                            ),
+                          ),
+                          child: Image.asset(art.thumbAsset, fit: BoxFit.cover),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: EdoColors.sumi),
+              onPressed: () {
+                widget.onAddPhoto(
+                  capCtrl.text.trim().isEmpty
+                      ? 'Photo memory'
+                      : capCtrl.text.trim(),
+                  selectedArt,
+                  style,
+                );
+                Navigator.of(ctx).pop();
+              },
+              child: const Text('Pin Photo'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _promptAddVoiceMemo() {
+    final titleCtrl = TextEditingController(text: 'Late night voice reflection');
+    var seconds = 18;
+    var recording = false;
+    Timer? recTimer;
+
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => AlertDialog(
+          backgroundColor: EdoColors.washi,
+          shape: const RoundedRectangleBorder(
+            side: BorderSide(color: EdoColors.sumi, width: 1.5),
+          ),
+          title: Text(
+            'Pin Voice Memo Slip',
+            style: TextStyle(
+              fontFamily: widget.fontSpec.displayFamily,
+              color: EdoColors.sumi,
+            ),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextField(
+                controller: titleCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Voice Slip Label',
+                ),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  FilledButton(
+                    style: FilledButton.styleFrom(
+                      backgroundColor:
+                          recording ? EdoColors.vermilion : EdoColors.sumi,
+                    ),
+                    onPressed: () {
+                      if (recording) {
+                        recTimer?.cancel();
+                        setModalState(() => recording = false);
+                      } else {
+                        setModalState(() {
+                          recording = true;
+                          seconds = 1;
+                        });
+                        recTimer =
+                            Timer.periodic(const Duration(seconds: 1), (_) {
+                          if (!ctx.mounted) {
+                            recTimer?.cancel();
+                            return;
+                          }
+                          setModalState(() => seconds++);
+                        });
+                      }
+                    },
+                    child: Text(recording ? '■ Stop' : '● Record'),
+                  ),
+                  const SizedBox(width: 12),
+                  Text(
+                    '0:${seconds.toString().padLeft(2, '0')}',
+                    style: TextStyle(
+                      fontFamily: widget.fontSpec.uiFamily,
+                      color: EdoColors.sumi,
+                      fontSize: 13,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () {
+                recTimer?.cancel();
+                Navigator.of(ctx).pop();
+              },
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: EdoColors.sumi),
+              onPressed: () {
+                recTimer?.cancel();
+                widget.onAddVoiceMemo(
+                  titleCtrl.text.trim().isEmpty
+                      ? 'Voice reflection'
+                      : titleCtrl.text.trim(),
+                  seconds * 1000,
+                );
+                Navigator.of(ctx).pop();
+              },
+              child: const Text('Pin Voice Slip'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   void _showFontPicker() {
     showModalBottomSheet<void>(
       context: context,
@@ -205,6 +535,7 @@ class _EdoJournalViewState extends State<EdoJournalView> {
                   padding: const EdgeInsets.only(bottom: 8),
                   child: InkWell(
                     onTap: () {
+                      HapticFeedback.selectionClick();
                       widget.onChangeFont(spec.preset);
                       Navigator.of(ctx).pop();
                     },
@@ -241,7 +572,7 @@ class _EdoJournalViewState extends State<EdoJournalView> {
                             ),
                           ),
                           Text(
-                            'Plum blossoms at dusk',
+                            'Plum blossoms',
                             style: TextStyle(
                               fontFamily: spec.bodyFamily,
                               fontSize: 12,
@@ -294,7 +625,8 @@ class _EdoJournalViewState extends State<EdoJournalView> {
             children: [
               // Top Washi Spread Header
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
                 decoration: const BoxDecoration(
                   color: EdoColors.washiWarm,
                   border: Border(
@@ -308,16 +640,23 @@ class _EdoJournalViewState extends State<EdoJournalView> {
                       fontFamily: widget.fontSpec.bodyFamily,
                       onTap: widget.onOpenShelf,
                     ),
-                    const SizedBox(width: 5),
+                    const SizedBox(width: 4),
                     _MiniBarBtn(
                       label: 'Cover',
                       fontFamily: widget.fontSpec.bodyFamily,
                       onTap: widget.onCloseBook,
                     ),
+                    const SizedBox(width: 4),
+                    _MiniBarBtn(
+                      key: const Key('journal_koyomi_btn'),
+                      label: '暦',
+                      fontFamily: widget.fontSpec.displayFamily,
+                      onTap: widget.onOpenKoyomi,
+                    ),
                     const Spacer(),
                     if (_savedBadge)
                       Padding(
-                        padding: const EdgeInsets.only(right: 5),
+                        padding: const EdgeInsets.only(right: 4),
                         child: Text(
                           '✓',
                           style: TextStyle(
@@ -332,7 +671,7 @@ class _EdoJournalViewState extends State<EdoJournalView> {
                       fontFamily: widget.fontSpec.bodyFamily,
                       onTap: _showFontPicker,
                     ),
-                    const SizedBox(width: 5),
+                    const SizedBox(width: 4),
                     _MiniBarBtn(
                       label: widget.vaultStatus.syncConnected ? '雲' : '鎖',
                       fontFamily: widget.fontSpec.displayFamily,
@@ -343,9 +682,10 @@ class _EdoJournalViewState extends State<EdoJournalView> {
                 ),
               ),
 
-              // Two-Page Spread Tab Indicator (swipe OR tap)
+              // Two-Page Spread Tab Indicator
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                 decoration: const BoxDecoration(
                   color: EdoColors.washi,
                   border: Border(
@@ -379,67 +719,131 @@ class _EdoJournalViewState extends State<EdoJournalView> {
                 ),
               ),
 
-              // Swipeable 3D Page-Turn Content
+              // Swipeable 3D Paper-Turn Content with Subtle Left Spine Shadow
               Expanded(
-                child: PageView(
-                  controller: _pageController,
-                  onPageChanged: (idx) => setState(() => _activeSide = idx),
+                child: Stack(
                   children: [
-                    _wrapPageCurl(0, _buildTheDayPage(bundle)),
-                    _wrapPageCurl(1, _buildHowFeltPage(bundle)),
+                    PageView(
+                      controller: _pageController,
+                      onPageChanged: (idx) {
+                        HapticFeedback.selectionClick();
+                        setState(() => _activeSide = idx);
+                      },
+                      children: [
+                        _wrapPageCurl(0, _buildTheDayPage(bundle)),
+                        _wrapPageCurl(1, _buildHowFeltPage(bundle)),
+                      ],
+                    ),
+                    // Subtle physical Watoji spine crease vignette on left edge
+                    Positioned(
+                      left: 0,
+                      top: 0,
+                      bottom: 0,
+                      width: 12,
+                      child: IgnorePointer(
+                        child: Container(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              colors: [
+                                EdoColors.sumi.withValues(alpha: 0.14),
+                                Colors.transparent,
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
                   ],
                 ),
               ),
 
-              // Bottom Leaf Navigation Ribbon
+              // Bottom Action & Leaf Navigation Ribbon
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
                 decoration: const BoxDecoration(
                   color: EdoColors.washiWarm,
                   border: Border(
                     top: BorderSide(color: EdoColors.washiLine),
                   ),
                 ),
-                child: Row(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    _MiniBarBtn(
-                      label: '← Prev',
-                      fontFamily: widget.fontSpec.bodyFamily,
-                      onTap: widget.activeIndex > 0
-                          ? () => widget.onSelectEntryIndex(
-                                widget.activeIndex - 1,
-                              )
-                          : null,
+                    // Multi-modal tool row: Photo, Voice, Note, Burn, New Leaf
+                    Row(
+                      children: [
+                        _MiniBarBtn(
+                          label: '+ Photo',
+                          fontFamily: widget.fontSpec.bodyFamily,
+                          onTap: _promptAddPhotoMemory,
+                        ),
+                        const SizedBox(width: 4),
+                        _MiniBarBtn(
+                          label: '+ Voice',
+                          fontFamily: widget.fontSpec.bodyFamily,
+                          onTap: _promptAddVoiceMemo,
+                        ),
+                        const SizedBox(width: 4),
+                        _MiniBarBtn(
+                          label: '+ Note',
+                          fontFamily: widget.fontSpec.bodyFamily,
+                          onTap: _promptAddNoteSlip,
+                        ),
+                        const Spacer(),
+                        _MiniBarBtn(
+                          key: const Key('journal_burn_btn'),
+                          label: '火 Burn',
+                          fontFamily: widget.fontSpec.bodyFamily,
+                          danger: true,
+                          onTap: widget.onOpenBurnRitual,
+                        ),
+                      ],
                     ),
-                    Expanded(
-                      child: Center(
-                        child: Text(
-                          '${widget.activeIndex + 1} / ${widget.entries.length}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontFamily: widget.fontSpec.uiFamily,
-                            color: EdoColors.sumiSoft,
-                            fontSize: 10,
+                    const SizedBox(height: 5),
+                    // Leaf pagination row
+                    Row(
+                      children: [
+                        _MiniBarBtn(
+                          label: '← Prev',
+                          fontFamily: widget.fontSpec.bodyFamily,
+                          onTap: widget.activeIndex > 0
+                              ? () => widget.onSelectEntryIndex(
+                                    widget.activeIndex - 1,
+                                  )
+                              : null,
+                        ),
+                        Expanded(
+                          child: Center(
+                            child: Text(
+                              '${widget.activeIndex + 1} / ${widget.entries.length}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontFamily: widget.fontSpec.uiFamily,
+                                color: EdoColors.sumiSoft,
+                                fontSize: 10,
+                              ),
+                            ),
                           ),
                         ),
-                      ),
-                    ),
-                    _MiniBarBtn(
-                      label: '+ Leaf',
-                      fontFamily: widget.fontSpec.bodyFamily,
-                      accent: true,
-                      onTap: widget.onCreateEntry,
-                    ),
-                    const SizedBox(width: 5),
-                    _MiniBarBtn(
-                      label: 'Next →',
-                      fontFamily: widget.fontSpec.bodyFamily,
-                      onTap: widget.activeIndex < widget.entries.length - 1
-                          ? () => widget.onSelectEntryIndex(
-                                widget.activeIndex + 1,
-                              )
-                          : null,
+                        _MiniBarBtn(
+                          label: '+ Leaf',
+                          fontFamily: widget.fontSpec.bodyFamily,
+                          accent: true,
+                          onTap: widget.onCreateEntry,
+                        ),
+                        const SizedBox(width: 4),
+                        _MiniBarBtn(
+                          label: 'Next →',
+                          fontFamily: widget.fontSpec.bodyFamily,
+                          onTap: widget.activeIndex < widget.entries.length - 1
+                              ? () => widget.onSelectEntryIndex(
+                                    widget.activeIndex + 1,
+                                  )
+                              : null,
+                        ),
+                      ],
                     ),
                   ],
                 ),
@@ -453,21 +857,39 @@ class _EdoJournalViewState extends State<EdoJournalView> {
 
   Widget _wrapPageCurl(int index, Widget child) {
     final delta = (index - _pageOffset).clamp(-1.0, 1.0);
+    final shadowAlpha = (delta.abs() * 0.22).clamp(0.0, 0.22);
     return Transform(
       alignment: delta >= 0 ? Alignment.centerLeft : Alignment.centerRight,
       transform: Matrix4.identity()
-        ..setEntry(3, 2, 0.0012)
-        ..rotateY(delta * -0.22),
-      child: child,
+        ..setEntry(3, 2, 0.0013)
+        ..rotateY(delta * -0.26),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          child,
+          if (shadowAlpha > 0.01)
+            IgnorePointer(
+              child: Container(
+                color: EdoColors.sumi.withValues(alpha: shadowAlpha),
+              ),
+            ),
+        ],
+      ),
     );
   }
 
   Widget _buildTheDayPage(SpreadBundle bundle) {
-    final notes =
-        bundle.attachments.where((a) => a.kind == 'sticky_note').toList();
+    final photos = bundle.attachments
+        .where((a) => a.kind == 'photo_ascii_polaroid')
+        .toList();
+    final voices =
+        bundle.attachments.where((a) => a.kind == 'voice_memo').toList();
+    final notes = bundle.attachments
+        .where((a) => a.kind == 'margin_note' || a.kind == 'sticky_note')
+        .toList();
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 18),
+      padding: const EdgeInsets.fromLTRB(16, 12, 14, 18),
       children: [
         // Date & Artwork switcher row
         Row(
@@ -486,16 +908,16 @@ class _EdoJournalViewState extends State<EdoJournalView> {
                 ),
               ),
             ),
-            const SizedBox(width: 8),
+            const SizedBox(width: 7),
             Text(
               bundle.entry.entryDate,
               style: TextStyle(
                 fontFamily: widget.fontSpec.uiFamily,
                 color: EdoColors.sumi,
-                fontSize: 11,
+                fontSize: 10.5,
               ),
             ),
-            const SizedBox(width: 8),
+            const SizedBox(width: 6),
             Expanded(
               child: Align(
                 alignment: Alignment.centerRight,
@@ -541,39 +963,47 @@ class _EdoJournalViewState extends State<EdoJournalView> {
         ),
         const SizedBox(height: 10),
 
-        // Shiori High-Render Edo ASCII Banner
-        Container(
-          height: 128,
-          decoration: BoxDecoration(
-            color: EdoColors.sumi,
-            border: Border.all(color: EdoColors.sumi, width: 1.5),
-          ),
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              Image.asset(
-                widget.entryArtwork.bannerAsset,
-                fit: BoxFit.cover,
-                filterQuality: FilterQuality.medium,
+        // Exact 2.24 Shiori High-Render Banner + Focal Alignment + Tap-to-Expand Full Print
+        GestureDetector(
+          onTap: _openFullPlateLightbox,
+          child: AspectRatio(
+            aspectRatio: kBannerAspectRatio,
+            child: Container(
+              decoration: BoxDecoration(
+                color: EdoColors.sumi,
+                border: Border.all(color: EdoColors.sumi, width: 1.5),
               ),
-              Positioned(
-                right: 6,
-                bottom: 6,
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                  color: EdoColors.sumi.withValues(alpha: 0.8),
-                  child: Text(
-                    '${widget.entryArtwork.artist} · ${widget.entryArtwork.year}',
-                    style: TextStyle(
-                      fontFamily: widget.fontSpec.bodyFamily,
-                      color: EdoColors.washi,
-                      fontSize: 9.5,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  Image.asset(
+                    widget.entryArtwork.bannerAsset,
+                    fit: BoxFit.cover,
+                    alignment: widget.entryArtwork.bannerAlignment,
+                    filterQuality: FilterQuality.medium,
+                  ),
+                  Positioned(
+                    right: 6,
+                    bottom: 6,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
+                      color: EdoColors.sumi.withValues(alpha: 0.82),
+                      child: Text(
+                        '${widget.entryArtwork.artist} · Tap to expand ⤢',
+                        style: TextStyle(
+                          fontFamily: widget.fontSpec.bodyFamily,
+                          color: EdoColors.washi,
+                          fontSize: 9,
+                        ),
+                      ),
                     ),
                   ),
-                ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
         const SizedBox(height: 12),
@@ -585,7 +1015,7 @@ class _EdoJournalViewState extends State<EdoJournalView> {
           style: TextStyle(
             fontFamily: widget.fontSpec.displayFamily,
             color: EdoColors.sumi,
-            fontSize: 22,
+            fontSize: 21,
           ),
           decoration: InputDecoration(
             hintText: 'Title this leaf...',
@@ -599,22 +1029,23 @@ class _EdoJournalViewState extends State<EdoJournalView> {
             ),
           ),
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 8),
 
         // Narrative Body on Warm Washi
         TextField(
           controller: _dayCtrl,
           onChanged: (_) => _commitEdits(),
           maxLines: null,
-          minLines: 6,
+          minLines: 4,
           style: TextStyle(
             fontFamily: widget.fontSpec.bodyFamily,
             color: EdoColors.sumi,
-            fontSize: 15,
-            height: 1.65,
+            fontSize: 14.5,
+            height: 1.6,
           ),
           decoration: InputDecoration(
-            hintText: 'What happened today? Write slowly, like ink drying on paper...',
+            hintText:
+                'What happened today? Write slowly, like ink drying on paper...',
             hintStyle: TextStyle(
               fontFamily: widget.fontSpec.bodyFamily,
               color: EdoColors.sumiMuted,
@@ -622,65 +1053,223 @@ class _EdoJournalViewState extends State<EdoJournalView> {
             border: InputBorder.none,
           ),
         ),
-        const SizedBox(height: 8),
 
-        // Margin Note Slips
-        ...notes.map(
-          (note) => Container(
-            margin: const EdgeInsets.only(bottom: 8),
-            padding: const EdgeInsets.fromLTRB(10, 8, 6, 8),
-            decoration: const BoxDecoration(
-              color: EdoColors.washiNote,
-              border: Border(
-                left: BorderSide(color: EdoColors.vermilion, width: 3),
-                top: BorderSide(color: EdoColors.sumi),
-                right: BorderSide(color: EdoColors.sumi),
-                bottom: BorderSide(color: EdoColors.sumi),
+        // Photo Memory Polaroid Cards
+        if (photos.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            children: photos.map((photo) {
+              final art = artworkById(photo.blobRef ?? 'crimson_cat');
+              return Transform.rotate(
+                angle: -0.02,
+                child: Container(
+                  width: 158,
+                  padding: const EdgeInsets.fromLTRB(5, 5, 5, 7),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFFDF8),
+                    border: Border.all(color: EdoColors.sumi, width: 1.2),
+                    boxShadow: const [
+                      BoxShadow(
+                        color: Color(0x28000000),
+                        blurRadius: 8,
+                        offset: Offset(0, 3),
+                      ),
+                    ],
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      AspectRatio(
+                        aspectRatio: kThumbAspectRatio,
+                        child: Container(
+                          decoration: BoxDecoration(
+                            border: Border.all(color: EdoColors.sumi),
+                          ),
+                          child: Image.asset(
+                            art.thumbAsset,
+                            fit: BoxFit.cover,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              photo.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontFamily: widget.fontSpec.bodyFamily,
+                                color: EdoColors.sumiSoft,
+                                fontSize: 10,
+                              ),
+                            ),
+                          ),
+                          InkWell(
+                            onTap: () => widget.onDeleteAttachment(photo.id),
+                            child: const Icon(
+                              Icons.close,
+                              size: 13,
+                              color: EdoColors.sumiMuted,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+        ],
+
+        // Voice Memo Scroll Slips
+        if (voices.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          ...voices.map((voice) {
+            final playing = _playingVoiceId == voice.id;
+            final secs = ((voice.durationMs ?? 24000) / 1000).round();
+            final durStr = '0:${secs.toString().padLeft(2, '0')}';
+            return Container(
+              margin: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.fromLTRB(9, 7, 6, 7),
+              decoration: const BoxDecoration(
+                color: Color(0xFFECE3CF),
+                border: Border(
+                  left: BorderSide(color: EdoColors.indigoSilk, width: 3),
+                  top: BorderSide(color: EdoColors.sumi),
+                  right: BorderSide(color: EdoColors.sumi),
+                  bottom: BorderSide(color: EdoColors.sumi),
+                ),
               ),
-            ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    note.title,
-                    style: TextStyle(
-                      fontFamily: widget.fontSpec.bodyFamily,
-                      color: EdoColors.sumi,
-                      fontSize: 12.5,
+              child: Row(
+                children: [
+                  InkWell(
+                    onTap: () => _toggleVoicePlayback(voice.id),
+                    child: Container(
+                      width: 24,
+                      height: 24,
+                      alignment: Alignment.center,
+                      color: EdoColors.indigoSilk,
+                      child: Text(
+                        playing ? '■' : '▶',
+                        style: const TextStyle(
+                          color: EdoColors.washi,
+                          fontSize: 10,
+                        ),
+                      ),
                     ),
                   ),
-                ),
-                InkWell(
-                  onTap: () => widget.onDeleteAttachment(note.id),
-                  child: const Padding(
-                    padding: EdgeInsets.all(4),
-                    child: Icon(Icons.close, size: 15, color: EdoColors.sumiSoft),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          voice.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontFamily: widget.fontSpec.bodyFamily,
+                            color: EdoColors.sumi,
+                            fontSize: 11.5,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Row(
+                          children: List.generate(14, (i) {
+                            final h = playing
+                                ? 4.0 +
+                                    10.0 *
+                                        (0.5 +
+                                            0.5 *
+                                                math.sin(
+                                                  (_voiceTick + i) * 0.9,
+                                                ))
+                                : 4.0 + ((i * 5) % 9);
+                            return Container(
+                              width: 3,
+                              height: h,
+                              margin: const EdgeInsets.only(right: 2.5),
+                              color: playing
+                                  ? EdoColors.vermilion
+                                  : EdoColors.indigoSilk,
+                            );
+                          }),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-              ],
-            ),
-          ),
-        ),
+                  Text(
+                    durStr,
+                    style: TextStyle(
+                      fontFamily: widget.fontSpec.uiFamily,
+                      color: EdoColors.sumiSoft,
+                      fontSize: 9.5,
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  InkWell(
+                    onTap: () => widget.onDeleteAttachment(voice.id),
+                    child: const Icon(
+                      Icons.close,
+                      size: 14,
+                      color: EdoColors.sumiSoft,
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }),
+        ],
 
-        Align(
-          alignment: Alignment.centerLeft,
-          child: OutlinedButton(
-            style: OutlinedButton.styleFrom(
-              foregroundColor: EdoColors.sumi,
-              side: const BorderSide(color: EdoColors.sumi),
-              shape: const RoundedRectangleBorder(),
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            ),
-            onPressed: _promptAddNoteSlip,
-            child: Text(
-              '+ Pin Note Slip',
-              style: TextStyle(
-                fontFamily: widget.fontSpec.bodyFamily,
-                fontSize: 12,
+        // Margin Note Slips
+        if (notes.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          ...notes.map(
+            (note) => Container(
+              margin: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.fromLTRB(10, 8, 6, 8),
+              decoration: const BoxDecoration(
+                color: EdoColors.washiNote,
+                border: Border(
+                  left: BorderSide(color: EdoColors.vermilion, width: 3),
+                  top: BorderSide(color: EdoColors.sumi),
+                  right: BorderSide(color: EdoColors.sumi),
+                  bottom: BorderSide(color: EdoColors.sumi),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      note.title,
+                      style: TextStyle(
+                        fontFamily: widget.fontSpec.bodyFamily,
+                        color: EdoColors.sumi,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ),
+                  InkWell(
+                    onTap: () => widget.onDeleteAttachment(note.id),
+                    child: const Padding(
+                      padding: EdgeInsets.all(4),
+                      child: Icon(
+                        Icons.close,
+                        size: 15,
+                        color: EdoColors.sumiSoft,
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
-        ),
+        ],
       ],
     );
   }
@@ -695,7 +1284,7 @@ class _EdoJournalViewState extends State<EdoJournalView> {
     );
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 18),
+      padding: const EdgeInsets.fromLTRB(16, 12, 14, 18),
       children: [
         Row(
           children: [
@@ -747,7 +1336,7 @@ class _EdoJournalViewState extends State<EdoJournalView> {
         ),
         const SizedBox(height: 12),
 
-        // 7 Hand-Inked Edo Kanji Mood Chops
+        // 7 Hand-Inked Edo Kanji Mood Chops with Hanko Stamp Press Spring Bounce!
         GridView.builder(
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
@@ -761,57 +1350,66 @@ class _EdoJournalViewState extends State<EdoJournalView> {
           itemBuilder: (context, idx) {
             final chop = kMoodChops[idx];
             final selected = chop.emotionKind == activeMoodKind;
+            final isStamping = _justStampedMood == chop.emotionKind;
             return InkWell(
               key: Key('mood_${chop.emotionKind}'),
-              onTap: () {
-                _commitEdits(
-                  emotions: [
-                    EmotionWeight(kind: chop.emotionKind, intensity: 80),
-                  ],
-                );
-              },
-              child: Container(
-                decoration: BoxDecoration(
-                  color: selected ? EdoColors.sumi : EdoColors.washiWarm,
-                  border: Border.all(
-                    color: selected ? EdoColors.sumi : EdoColors.washiLine,
-                    width: selected ? 1.8 : 1.1,
+              onTap: () => _stampMood(chop),
+              child: AnimatedBuilder(
+                animation: _stampCtrl,
+                builder: (context, child) {
+                  double scale = 1.0;
+                  if (isStamping && _stampCtrl.isAnimating) {
+                    final t = _stampCtrl.value;
+                    scale = t < 0.45
+                        ? 1.0 + 0.16 * (t / 0.45)
+                        : 1.16 - 0.16 * ((t - 0.45) / 0.55);
+                  }
+                  return Transform.scale(scale: scale, child: child);
+                },
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 180),
+                  decoration: BoxDecoration(
+                    color: selected ? EdoColors.sumi : EdoColors.washiWarm,
+                    border: Border.all(
+                      color: selected ? EdoColors.vermilion : EdoColors.washiLine,
+                      width: selected ? 1.8 : 1.1,
+                    ),
                   ),
-                ),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Container(
-                      width: 30,
-                      height: 30,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        border: Border.all(
-                          color: selected ? EdoColors.washi : chop.inkColor,
-                          width: 1.2,
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Container(
+                        width: 30,
+                        height: 30,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          border: Border.all(
+                            color: selected ? EdoColors.washi : chop.inkColor,
+                            width: 1.2,
+                          ),
+                        ),
+                        child: Text(
+                          chop.kanji,
+                          style: TextStyle(
+                            fontFamily: widget.fontSpec.displayFamily,
+                            fontSize: 16,
+                            color: selected ? EdoColors.washi : chop.inkColor,
+                          ),
                         ),
                       ),
-                      child: Text(
-                        chop.kanji,
+                      const SizedBox(height: 4),
+                      Text(
+                        chop.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontFamily: widget.fontSpec.displayFamily,
-                          fontSize: 16,
-                          color: selected ? EdoColors.washi : chop.inkColor,
+                          fontFamily: widget.fontSpec.bodyFamily,
+                          fontSize: 10.5,
+                          color: selected ? EdoColors.washi : EdoColors.sumi,
                         ),
                       ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      chop.label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontFamily: widget.fontSpec.bodyFamily,
-                        fontSize: 10.5,
-                        color: selected ? EdoColors.washi : EdoColors.sumi,
-                      ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             );
@@ -827,6 +1425,7 @@ class _EdoJournalViewState extends State<EdoJournalView> {
             final active = bundle.entry.tags.contains(tag);
             return InkWell(
               onTap: () {
+                HapticFeedback.selectionClick();
                 final next = List<String>.from(bundle.entry.tags);
                 if (active) {
                   next.remove(tag);
@@ -915,7 +1514,7 @@ class _SideTab extends StatelessWidget {
           style: TextStyle(
             fontFamily: fontSpec.bodyFamily,
             color: active ? EdoColors.washi : EdoColors.sumi,
-            fontSize: 12.5,
+            fontSize: 12,
           ),
         ),
       ),
@@ -927,36 +1526,44 @@ class _MiniBarBtn extends StatelessWidget {
   final String label;
   final String fontFamily;
   final bool accent;
+  final bool danger;
   final VoidCallback? onTap;
 
   const _MiniBarBtn({
+    super.key,
     required this.label,
     required this.fontFamily,
     this.accent = false,
+    this.danger = false,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
     final disabled = onTap == null;
+    final borderColor = disabled
+        ? EdoColors.washiLine
+        : (danger ? EdoColors.vermilion : EdoColors.sumi);
+    final textColor = disabled
+        ? EdoColors.sumiMuted
+        : (accent
+            ? EdoColors.washi
+            : (danger ? EdoColors.vermilion : EdoColors.sumi));
+
     return InkWell(
       onTap: onTap,
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
         decoration: BoxDecoration(
           color: accent ? EdoColors.sumi : EdoColors.washi,
-          border: Border.all(
-            color: disabled ? EdoColors.washiLine : EdoColors.sumi,
-          ),
+          border: Border.all(color: borderColor),
         ),
         child: Text(
           label,
           style: TextStyle(
             fontFamily: fontFamily,
-            fontSize: 11,
-            color: disabled
-                ? EdoColors.sumiMuted
-                : (accent ? EdoColors.washi : EdoColors.sumi),
+            fontSize: 10.5,
+            color: textColor,
           ),
         ),
       ),
