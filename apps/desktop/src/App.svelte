@@ -4,17 +4,20 @@
   import ClosedBookCover from './components/ClosedBookCover.svelte';
   import OpenBookSpread from './components/OpenBookSpread.svelte';
   import {
-    closeWindow,
+    addAttachment,
+    burnSpreadEntry,
     createBook,
     createSpreadEntry,
+    deleteAttachment,
     listBooks,
     listEntriesForBook,
-    minimizeWindow,
     saveSpreadEntry,
     searchEntries,
     setBookWindowMode,
+    summarizeEmotions,
     toggleEntryBookmark,
     updateBookTheme,
+    type AddAttachmentRequest,
     type Book,
     type BookTheme,
     type CreateBookRequest,
@@ -24,6 +27,7 @@
     type SumiSceneKind,
     type WindowMode,
   } from './lib/bridge';
+  import type { AsciiRenderMode } from './lib/gpuAsciiEngine';
 
   let mode = $state<WindowMode>('closed');
   let openingCover = $state(false);
@@ -31,6 +35,7 @@
   let activeBookId = $state<string | null>(null);
   let spreads = $state<SpreadBundle[]>([]);
   let currentSpreadIndex = $state(0);
+  let asciiMode = $state<AsciiRenderMode>('braille');
   let saveStatus = $state<'saved' | 'saving' | 'dirty'>('saved');
   let bootError = $state<string | null>(null);
   let booted = $state(false);
@@ -86,7 +91,7 @@
       openingCover = false;
       openTimer = null;
       await setBookWindowMode('open');
-    }, 520);
+    }, 560);
   }
 
   async function handleCloseCover() {
@@ -122,7 +127,13 @@
 
   function handleUpdateEntry(updated: SpreadEntry) {
     spreads = spreads.map((bundle) =>
-      bundle.entry.id === updated.id ? { ...bundle, entry: updated } : bundle,
+      bundle.entry.id === updated.id
+        ? {
+            ...bundle,
+            entry: updated,
+            emotion_summary: summarizeEmotions(updated.emotions),
+          }
+        : bundle,
     );
     saveStatus = 'dirty';
 
@@ -138,7 +149,7 @@
       } catch {
         saveStatus = 'dirty';
       }
-    }, 320);
+    }, 280);
   }
 
   async function handleNewSpread() {
@@ -155,6 +166,30 @@
         ? { ...bundle, entry: { ...bundle.entry, is_bookmarked: bookmarked } }
         : bundle,
     );
+  }
+
+  async function handleAddAttachment(req: AddAttachmentRequest) {
+    const created = await addAttachment(req);
+    spreads = spreads.map((bundle) =>
+      bundle.entry.id === created.entry_id
+        ? { ...bundle, attachments: [...bundle.attachments, created] }
+        : bundle,
+    );
+  }
+
+  async function handleDeleteAttachment(attachmentId: string) {
+    await deleteAttachment(attachmentId);
+    spreads = spreads.map((bundle) => ({
+      ...bundle,
+      attachments: bundle.attachments.filter((a) => a.id !== attachmentId),
+    }));
+  }
+
+  async function handleBurnEntry(entryId: string, hardWipe: boolean) {
+    await burnSpreadEntry(entryId, hardWipe);
+    if (activeBook) {
+      await loadBookSpreads(activeBook.id);
+    }
   }
 
   async function handleSearch(query: string): Promise<SearchHit[]> {
@@ -176,36 +211,36 @@
       {activeBookId}
       onSelectBook={handleSelectBook}
       onCreateBook={handleCreateBook}
-      onMinimize={() => void minimizeWindow()}
-      onClose={() => void closeWindow()}
     />
   {:else if mode === 'open' && activeBook}
     <OpenBookSpread
       book={activeBook}
       {spreads}
       currentIndex={currentSpreadIndex}
+      {asciiMode}
       {saveStatus}
+      onChangeAsciiMode={(m) => (asciiMode = m)}
       onSelectIndex={(idx) => (currentSpreadIndex = idx)}
       onUpdateEntry={handleUpdateEntry}
       onNewSpread={() => void handleNewSpread()}
       onToggleBookmark={(id, mark) => void handleToggleBookmark(id, mark)}
+      onAddAttachment={handleAddAttachment}
+      onDeleteAttachment={handleDeleteAttachment}
+      onBurnEntry={handleBurnEntry}
       onSearch={handleSearch}
       onChangeTheme={(theme) => void handleChangeTheme(theme)}
       onCloseCover={() => void handleCloseCover()}
       onOpenShelf={() => void handleOpenShelf()}
-      onMinimize={() => void minimizeWindow()}
-      onCloseWindow={() => void closeWindow()}
     />
   {:else if activeBook}
     <ClosedBookCover
       book={activeBook}
       entryCount={spreads.length}
       {coverScene}
+      {asciiMode}
       opening={openingCover}
       onOpen={handleOpenBook}
       onOpenShelf={() => void handleOpenShelf()}
-      onMinimize={() => void minimizeWindow()}
-      onClose={() => void closeWindow()}
     />
   {:else if bootError}
     <section class="boot-fallback" role="alert">
@@ -224,7 +259,12 @@
   .sutra-root {
     width: 100%;
     height: 100%;
-    background: radial-gradient(ellipse at 50% 30%, #3a2a1e 0%, #221710 68%, #150e0a 100%);
+    background-color: #21160e;
+    background-image:
+      radial-gradient(ellipse at 50% 35%, rgba(255, 224, 175, 0.08) 0%, rgba(16, 9, 4, 0.62) 85%),
+      url('/assets/materials/cedar_desk.jpg');
+    background-size: 100% 100%, cover;
+    background-position: center;
     overflow: hidden;
   }
 

@@ -2,19 +2,24 @@ import { describe, expect, it } from 'vitest';
 import {
   BOOK_THEMES,
   COVER_FABRICS,
+  SCENE_CATALOG,
   resolveInkLayerColor,
   themeCssVars,
 } from './themes';
 
-describe('Edo book themes & silk fabrics', () => {
-  it('defines all four paper themes and five cover fabrics', () => {
+describe('Edo antique book themes, cloth fabrics, and Sumi-e catalog', () => {
+  it('defines four antique daylight/candlelit paper palettes with zero developer dark mode', () => {
     expect(Object.keys(BOOK_THEMES)).toHaveLength(4);
     expect(Object.keys(COVER_FABRICS)).toHaveLength(5);
-    expect(BOOK_THEMES.washi_ink.isDark).toBe(false);
-    expect(BOOK_THEMES.midnight_obsidian.isDark).toBe(true);
+    expect(Object.keys(SCENE_CATALOG)).toHaveLength(6);
+    for (const theme of Object.values(BOOK_THEMES)) {
+      expect(theme.isDark).toBe(false);
+    }
+    expect(BOOK_THEMES.washi_ink.name).toBe('Kōzo Morning');
+    expect(BOOK_THEMES.midnight_obsidian.name).toBe('Andon Evening');
   });
 
-  it('resolves semantic InkLayer colors cleanly for light and dark themes', () => {
+  it('resolves semantic InkLayer colors cleanly', () => {
     expect(resolveInkLayerColor('paper', BOOK_THEMES.washi_ink)).toBe('transparent');
     expect(resolveInkLayerColor('vermilion_accent', BOOK_THEMES.washi_ink)).toBe(
       BOOK_THEMES.washi_ink.vermilion,
@@ -29,5 +34,6 @@ describe('Edo book themes & silk fabrics', () => {
     expect(vars).toContain('--paper-base:');
     expect(vars).toContain('--ink-primary:');
     expect(vars).toContain('--vermilion:');
+    expect(vars).toContain('--paper-filter:');
   });
 });

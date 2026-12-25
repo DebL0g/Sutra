@@ -1,23 +1,29 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
-  import type {
-    Book,
-    BookTheme,
-    SearchHit,
-    SpreadBundle,
-    SpreadEntry,
-    SumiSceneKind,
+  import {
+    convertPhotoToAscii,
+    type AddAttachmentRequest,
+    type Attachment,
+    type Book,
+    type BookTheme,
+    type SearchHit,
+    type SpreadBundle,
+    type SpreadEntry,
+    type SpreadSide,
+    type SumiSceneKind,
   } from '../lib/bridge';
-  import { getAsanohaSilkPattern, getWashiPaperTexture } from '../lib/edoMaterials';
+  import { playPaperTurnSound } from '../lib/edoAudio';
+  import type { AsciiRenderMode } from '../lib/gpuAsciiEngine';
   import {
     BOOK_THEMES,
     COVER_FABRICS,
-    SCENE_LABELS,
+    SCENE_CATALOG,
     themeCssVars,
   } from '../lib/themes';
   import HankoSeal from './HankoSeal.svelte';
   import PageCurlCanvas from './PageCurlCanvas.svelte';
   import SumiAsciiCanvas from './SumiAsciiCanvas.svelte';
+  import SuzuribakoWorkbench from './SuzuribakoWorkbench.svelte';
 
   type BookTab = 'spread' | 'index' | 'search' | 'theme';
 
@@ -25,34 +31,40 @@
     book: Book;
     spreads: SpreadBundle[];
     currentIndex: number;
+    asciiMode: AsciiRenderMode;
     saveStatus: 'saved' | 'saving' | 'dirty';
+    onChangeAsciiMode: (mode: AsciiRenderMode) => void;
     onSelectIndex: (index: number) => void;
     onUpdateEntry: (entry: SpreadEntry) => void;
     onNewSpread: () => void;
     onToggleBookmark: (entryId: string, bookmarked: boolean) => void;
+    onAddAttachment: (req: AddAttachmentRequest) => Promise<void>;
+    onDeleteAttachment: (attachmentId: string) => Promise<void>;
+    onBurnEntry: (entryId: string, hardWipe: boolean) => Promise<void>;
     onSearch: (query: string) => Promise<SearchHit[]>;
     onChangeTheme: (theme: BookTheme) => void;
     onCloseCover: () => void;
     onOpenShelf: () => void;
-    onMinimize: () => void;
-    onCloseWindow: () => void;
   }
 
   let {
     book,
     spreads,
     currentIndex,
+    asciiMode,
     saveStatus,
+    onChangeAsciiMode,
     onSelectIndex,
     onUpdateEntry,
     onNewSpread,
     onToggleBookmark,
+    onAddAttachment,
+    onDeleteAttachment,
+    onBurnEntry,
     onSearch,
     onChangeTheme,
     onCloseCover,
     onOpenShelf,
-    onMinimize,
-    onCloseWindow,
   }: Props = $props();
 
   let activeTab = $state<BookTab>('spread');
@@ -60,8 +72,10 @@
   let searchQuery = $state('');
   let searchHits = $state<SearchHit[]>([]);
   let searching = $state(false);
+  let flapOpen = $state(false);
+  let dragOverSide = $state<SpreadSide | null>(null);
 
-  // 60fps curved page-curl physics state (supports both click-turn and real pointer drag!)
+  // 60fps curved page-curl physics state
   let spreadEl: HTMLDivElement | undefined = $state();
   let curlDirection = $state<'next' | 'prev' | null>(null);
   let curlProgress = $state(0);
@@ -70,21 +84,31 @@
 
   const palette = $derived(BOOK_THEMES[book.theme]);
   const fabric = $derived(COVER_FABRICS[book.cover_fabric]);
-  const washiTex = $derived(getWashiPaperTexture(palette.isDark));
-  const brocadePattern = $derived(getAsanohaSilkPattern(fabric.border));
 
   const currentBundle = $derived(spreads[currentIndex] ?? null);
   const currentEntry = $derived(currentBundle?.entry ?? null);
+  const currentAttachments = $derived<Attachment[]>(currentBundle?.attachments ?? []);
+  const leftAttachments = $derived(currentAttachments.filter((a) => a.side === 'left_day'));
+  const rightAttachments = $derived(currentAttachments.filter((a) => a.side === 'right_truth'));
+
   const activeScene = $derived<SumiSceneKind>(
     sceneOverride ?? currentBundle?.emotion_summary.scene ?? 'mist_mountains',
   );
+  const sceneMeta = $derived(SCENE_CATALOG[activeScene]);
   const sceneIntensity = $derived(currentBundle?.emotion_summary.scene_intensity ?? 0.72);
 
   const canGoPrev = $derived(currentIndex > 0);
   const canGoNext = $derived(currentIndex < spreads.length - 1);
 
+  const isCapsuleLocked = $derived(
+    Boolean(
+      currentEntry?.time_capsule_unlock_at &&
+        new Date(currentEntry.time_capsule_unlock_at).getTime() > Date.now(),
+    ),
+  );
+
   const themeList = Object.values(BOOK_THEMES);
-  const sceneKeys = Object.keys(SCENE_LABELS) as SumiSceneKind[];
+  const sceneList = Object.values(SCENE_CATALOG);
 
   function stopCurlAnimation() {
     if (animRaf) {
@@ -93,9 +117,6 @@
     }
   }
 
-  /**
-   * Smooth 60fps spring-eased curved leaf turn from `fromProgress` to `toProgress`.
-   */
   function animateCurl(
     dir: 'next' | 'prev',
     fromProgress: number,
@@ -104,23 +125,23 @@
   ) {
     stopCurlAnimation();
     curlDirection = dir;
-    const durationMs = Math.max(180, Math.abs(toProgress - fromProgress) * 440);
+    if (commitOnEnd) playPaperTurnSound();
+    const durationMs = Math.max(200, Math.abs(toProgress - fromProgress) * 460);
     let startMs: number | null = null;
     let swapped = false;
 
     const tick = (now: number) => {
       if (startMs === null) startMs = now;
       const u = Math.min(1, Math.max(0, (now - startMs) / durationMs));
-      // Cubic ease-in-out for physical weighted rice-paper momentum
       const eased = u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2;
       curlProgress = fromProgress + (toProgress - fromProgress) * eased;
 
-      // Swap underlying spread text cleanly right as the curved page passes over the spine!
       if (commitOnEnd && !swapped && curlProgress >= 0.52) {
         swapped = true;
         const target = dir === 'next' ? currentIndex + 1 : currentIndex - 1;
         onSelectIndex(target);
         sceneOverride = null;
+        flapOpen = false;
       }
 
       if (u < 1) {
@@ -130,6 +151,7 @@
           const target = dir === 'next' ? currentIndex + 1 : currentIndex - 1;
           onSelectIndex(target);
           sceneOverride = null;
+          flapOpen = false;
         }
         curlProgress = 0;
         curlDirection = null;
@@ -181,6 +203,39 @@
     onUpdateEntry({ ...currentEntry, ...patch });
   }
 
+  function updateContinuationPage(pageIdx: number, body: string) {
+    if (!currentEntry) return;
+    const nextPages = currentEntry.extra_pages.map((p, idx) =>
+      idx === pageIdx ? { ...p, body } : p,
+    );
+    patchCurrent({ extra_pages: nextPages });
+  }
+
+  async function handleFileDrop(side: SpreadSide, event: DragEvent) {
+    event.preventDefault();
+    dragOverSide = null;
+    if (!currentEntry) return;
+    const file = event.dataTransfer?.files?.[0];
+    if (!file || !file.type.startsWith('image/')) return;
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const rendered = await convertPhotoToAscii(bytes, {
+      width: 48,
+      style: 'braille_ultra',
+      contrast: 1.2,
+      brightness: 0,
+      edge_boost: 0.3,
+      invert: false,
+      char_aspect: 1.9,
+    });
+    await onAddAttachment({
+      entry_id: currentEntry.id,
+      kind: 'photo_ascii_polaroid',
+      side,
+      title: file.name.replace(/\.[^.]+$/, ''),
+      ascii_payload: rendered.lines.join('\n'),
+    });
+  }
+
   async function runSearch() {
     searching = true;
     try {
@@ -228,265 +283,405 @@
 
 <svelte:window onkeydown={handleKeydown} />
 
+{#snippet stitchedSpineGutter()}
+  <div class="stitched-spine-gutter" aria-hidden="true">
+    <svg class="inner-thread-svg" viewBox="0 0 46 660" preserveAspectRatio="none">
+      <defs>
+        <linearGradient id="innerSilk" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#faf0d8" />
+          <stop offset="50%" stop-color={fabric.stitch} />
+          <stop offset="100%" stop-color="#6b4f27" />
+        </linearGradient>
+        <radialGradient id="holeShadow">
+          <stop offset="0%" stop-color="rgba(14,8,4,0.92)" />
+          <stop offset="100%" stop-color="rgba(14,8,4,0)" />
+        </radialGradient>
+      </defs>
+      <line x1="23" y1="0" x2="23" y2="660" stroke="rgba(26,16,8,0.45)" stroke-width="2" />
+      {#each [120, 258, 396, 534] as y (y)}
+        <circle cx="8" cy={y} r="6.5" fill="url(#holeShadow)" />
+        <circle cx="38" cy={y} r="6.5" fill="url(#holeShadow)" />
+        <circle cx="8" cy={y} r="2.6" fill="#18100a" />
+        <circle cx="38" cy={y} r="2.6" fill="#18100a" />
+        <path
+          d={`M 8 ${y} Q 23 ${y - 4} 38 ${y}`}
+          fill="none"
+          stroke="url(#innerSilk)"
+          stroke-width="3.6"
+          stroke-linecap="round"
+        />
+        <path
+          d={`M 8 ${y} Q 23 ${y - 4} 38 ${y}`}
+          fill="none"
+          stroke="rgba(255,252,240,0.45)"
+          stroke-width="0.9"
+          stroke-dasharray="3 3"
+        />
+      {/each}
+    </svg>
+    <span class="hanshin-title">{book.title}</span>
+    <span class="hanshin-num">{currentIndex + 1}/{spreads.length}</span>
+  </div>
+{/snippet}
+
 <div
-  class="open-desk"
+  class="sanctuary-desk"
   style="
     {themeCssVars(palette)};
+    --cloth-url: url('{fabric.textureUrl}');
+    --cloth-tint: {fabric.tintOverlay};
     --cover-base: {fabric.base};
-    --cover-accent: {fabric.accent};
     --cover-stitch: {fabric.stitch};
-    --cover-border: {fabric.border};
-    --brocade-url: {brocadePattern};
-    --washi-url: url('{washiTex}');
   "
 >
-  <!-- Sculpted Outer Silk-Bound Book Boards -->
-  <div class="wahon-boards">
-    <!-- Whisper-subtle top cover rim (replaces generic desktop app bar) -->
-    <div class="board-top-rim" data-tauri-drag-region>
-      <button type="button" class="rim-ink-btn" onclick={onCloseCover} title="Close cover">
-        ← Close Volume
-      </button>
-      <span class="rim-meta">
-        {#if saveStatus === 'saving'}
-          Inking...
-        {:else if saveStatus === 'dirty'}
-          Wet ink
-        {:else}
-          {book.title} · Saved
-        {/if}
-      </span>
-      <div class="rim-win-group">
-        <button type="button" class="rim-ink-btn" onclick={onMinimize} aria-label="Minimize window">
-          ─
-        </button>
-        <button type="button" class="rim-ink-btn" onclick={onCloseWindow} aria-label="Close window">
-          ×
-        </button>
-      </div>
-    </div>
+  <!-- Whisper-quiet cedar desk margin info (no square desktop chrome!) -->
+  <div class="desk-top-whisper">
+    <button type="button" class="whisper-link" onclick={onCloseCover}>
+      ← Fold Volume Closed
+    </button>
+    <span class="whisper-status">
+      {book.title} · {saveStatus === 'saving' ? 'Inking...' : saveStatus === 'dirty' ? 'Wet ink' : 'Saved locally'}
+    </span>
+  </div>
 
-    <!-- Physical Open Book Block -->
-    <div class="book-chassis">
+  <!-- Physical Cloth-Bound Open Edo Book resting on the Cedar Table -->
+  <div class="open-wahon-book">
+    <div class="book-body-row">
       <!-- Hanging Crimson Silk Shiori Ribbon Bookmark -->
       {#if currentEntry}
         <button
           type="button"
           class={['shiori-ribbon', currentEntry.is_bookmarked && 'pinned']}
           onclick={() => onToggleBookmark(currentEntry.id, !currentEntry.is_bookmarked)}
-          title={currentEntry.is_bookmarked ? 'Unpin silk ribbon bookmark' : 'Pin silk ribbon bookmark'}
+          title={currentEntry.is_bookmarked ? 'Remove silk ribbon' : 'Pin crimson silk ribbon'}
           aria-label="Toggle ribbon bookmark"
         >
           <span>{currentEntry.is_bookmarked ? '栞' : '·'}</span>
         </button>
       {/if}
 
-      <!-- Multi-Sheet Stacked Paper Thickness (Left) -->
-      <div class="deckle-stack left" aria-hidden="true"></div>
+      <!-- Left Folded Fukurotoji Multi-Leaf Stack -->
+      <div class="fukurotoji-stack left" aria-hidden="true"></div>
 
-      <!-- Sculpted Curved Open Two-Page Washi Spread -->
+      <!-- Sculpted Open Two-Page Washi Spread -->
       <div class="curved-spread" bind:this={spreadEl}>
         {#if activeTab === 'spread' && currentEntry}
-          <!-- LEFT PAGE: THE DAY ("What Happened") -->
-          <section class="washi-page left-leaf" aria-label="Left Page: The Day">
-            <div class="kyokaku-frame">
-              <header class="folio-head">
-                <div class="date-block">
-                  <span class="woodblock-kicker">THE DAY · WHAT HAPPENED</span>
-                  <time>{currentEntry.entry_date}</time>
+          <!-- LEFT PAGE: 昼 THE DAY ("What Happened") -->
+          <section
+            class={['washi-leaf left-leaf', dragOverSide === 'left_day' && 'drop-highlight']}
+            aria-label="Left Page: The Day"
+            ondragover={(e) => {
+              e.preventDefault();
+              dragOverSide = 'left_day';
+            }}
+            ondragleave={() => (dragOverSide = null)}
+            ondrop={(e) => void handleFileDrop('left_day', e)}
+          >
+            <div class="washi-paper-bg" aria-hidden="true"></div>
+            <div class="kyokaku-page">
+              <header class="page-head">
+                <div class="head-date">
+                  <span class="kanji-side-mark">昼</span>
+                  <div>
+                    <time>{currentEntry.entry_date}</time>
+                    <span class="folio-sub">What Happened</span>
+                  </div>
                 </div>
                 <HankoSeal
                   glyph={currentEntry.hanko_stamp?.glyph ?? book.seal_inscription}
-                  size={44}
+                  size={42}
                   title={currentEntry.hanko_stamp?.caption ?? 'Entry Seal'}
                 />
               </header>
 
-              <!-- Centerpiece 60fps WebGL2 High-Render Sumi-e ASCII Painting -->
-              <div class="sumi-painting-frame">
-                <SumiAsciiCanvas
-                  scene={activeScene}
-                  theme={book.theme}
-                  intensity={sceneIntensity}
-                  densityScale={1.06}
-                  ariaLabel={`Sumi-e ${SCENE_LABELS[activeScene].name} ASCII scene`}
+              {#if currentEntry.burned_at}
+                <div class="ash-memorial">
+                  <span>火 · Released to Ash on {currentEntry.burned_at.slice(0, 10)}</span>
+                  <p>This spread was let go in the Impermanence ritual. Silence remains.</p>
+                </div>
+              {:else if isCapsuleLocked}
+                <div class="capsule-sealed">
+                  <HankoSeal glyph="封" size={54} title="Time Capsule Seal" filled={true} />
+                  <strong>Time Capsule Sealed</strong>
+                  <p>Unlocks on {currentEntry.time_capsule_unlock_at?.slice(0, 10)}.</p>
+                </div>
+              {:else}
+                <!-- Museum-Grade Living Sumi-e ASCII Artwork Printed Directly onto Aged Washi -->
+                <div class="sumi-art-window">
+                  <SumiAsciiCanvas
+                    scene={activeScene}
+                    theme={book.theme}
+                    mode={asciiMode}
+                    intensity={sceneIntensity}
+                    densityScale={1.04}
+                    ariaLabel={`Sumi-e ${sceneMeta.name} ASCII scene`}
+                  />
+                  <span class="art-colophon">{sceneMeta.kanji} · {sceneMeta.name}</span>
+                </div>
+
+                <input
+                  type="text"
+                  class="ink-title-input"
+                  value={currentEntry.title}
+                  placeholder="Title this day..."
+                  aria-label="Spread title"
+                  oninput={(e) => patchCurrent({ title: e.currentTarget.value })}
                 />
-                <span class="painting-cartouche">
-                  {SCENE_LABELS[activeScene].kanji} · {SCENE_LABELS[activeScene].name}
-                </span>
-              </div>
 
-              <input
-                type="text"
-                class="brush-title-input"
-                value={currentEntry.title}
-                placeholder="Inscribe a title for this day..."
-                aria-label="Spread title"
-                oninput={(e) => patchCurrent({ title: e.currentTarget.value })}
-              />
+                <div class="scrollable-ink-area">
+                  <textarea
+                    class="washi-writing"
+                    value={currentEntry.day_narrative}
+                    placeholder="Write what happened today — drop a photo anywhere on this page to etch it in ASCII..."
+                    aria-label="What happened today"
+                    oninput={(e) => patchCurrent({ day_narrative: e.currentTarget.value })}
+                  ></textarea>
 
-              <textarea
-                class="washi-editor"
-                value={currentEntry.day_narrative}
-                placeholder="Write what happened today — sights, moments, voices..."
-                aria-label="What happened today"
-                oninput={(e) => patchCurrent({ day_narrative: e.currentTarget.value })}
-              ></textarea>
+                  <!-- Placed Artifacts on Left Page (Polaroids, Fusen Notes, Voice Waveforms, Doodles) -->
+                  {#if leftAttachments.length > 0}
+                    <div class="placed-artifacts">
+                      {#each leftAttachments as att (att.id)}
+                        {#if att.kind === 'photo_ascii_polaroid'}
+                          <figure class="washi-polaroid">
+                            <button type="button" class="rm-att" onclick={() => void onDeleteAttachment(att.id)} title="Remove">×</button>
+                            <pre>{att.ascii_payload}</pre>
+                            <figcaption>{att.title}</figcaption>
+                          </figure>
+                        {:else if att.kind === 'margin_note'}
+                          <aside class={['fusen-slip', att.title || 'ochre']}>
+                            <button type="button" class="rm-att" onclick={() => void onDeleteAttachment(att.id)} title="Peel off">×</button>
+                            <p>{att.ascii_payload}</p>
+                          </aside>
+                        {:else if att.kind === 'voice_memo'}
+                          <div class="voice-strip">
+                            <span>♪ {att.title}</span>
+                            <code>{att.ascii_payload}</code>
+                            <small>{((att.duration_ms ?? 0) / 1000).toFixed(1)}s</small>
+                            <button type="button" class="rm-att inline" onclick={() => void onDeleteAttachment(att.id)}>×</button>
+                          </div>
+                        {:else if att.kind === 'ink_doodle' && att.blob_ref}
+                          <figure class="ink-sketch-card">
+                            <button type="button" class="rm-att" onclick={() => void onDeleteAttachment(att.id)}>×</button>
+                            <img src={att.blob_ref} alt={att.title} />
+                            <figcaption>{att.title}</figcaption>
+                          </figure>
+                        {/if}
+                      {/each}
+                    </div>
+                  {/if}
 
-              <footer class="folio-foot left-foot">
+                  <!-- Continuation Spillover Leaves -->
+                  {#each currentEntry.extra_pages as extra, idx (extra.page_number)}
+                    <div class="continuation-leaf">
+                      <span class="cont-label">Continuation Leaf #{extra.page_number}</span>
+                      <textarea
+                        class="washi-writing compact"
+                        value={extra.body}
+                        placeholder="Continue writing on this stitched overflow leaf..."
+                        oninput={(e) => updateContinuationPage(idx, e.currentTarget.value)}
+                      ></textarea>
+                    </div>
+                  {/each}
+                </div>
+              {/if}
+
+              <footer class="leaf-foot">
                 <button
                   type="button"
-                  class="peel-corner prev"
+                  class="turn-link"
                   disabled={!canGoPrev}
                   onclick={() => triggerFlip('prev')}
                   aria-label="Flip to previous spread"
-                  title={canGoPrev ? 'Click or drag left edge to turn back' : 'First folio'}
                 >
                   ← Previous Folio
                 </button>
-                <span class="folio-num">第{toKanjiNumber(currentIndex + 1)}葉</span>
+                <span class="kanji-folio">第{toKanjiNumber(currentIndex + 1)}葉</span>
               </footer>
             </div>
 
-            <!-- Interactive drag-to-peel left margin zone -->
             {#if canGoPrev}
               <div
-                class="drag-peel-zone left"
+                class="drag-peel-margin left"
                 role="presentation"
                 onpointerdown={(e) => startEdgeDrag('prev', e)}
                 onpointermove={moveEdgeDrag}
                 onpointerup={endEdgeDrag}
                 onpointercancel={endEdgeDrag}
-                title="Drag right to peel page backward"
+                title="Drag right to turn back"
               ></div>
             {/if}
           </section>
 
-          <!-- CENTER HASHIRA SPINE & BRAIDED SILK BINDING STITCHES -->
-          <div class="hashira-spine" aria-hidden="true">
-            <span class="gyobi top"></span>
-            <span class="silk-stitch-knot"></span>
-            <span class="hashira-vertical-title">{book.title}</span>
-            <span class="silk-stitch-knot"></span>
-            <span class="silk-stitch-knot"></span>
-            <span class="hashira-folio">{currentIndex + 1}/{spreads.length}</span>
-            <span class="silk-stitch-knot"></span>
-            <span class="gyobi bottom"></span>
-          </div>
+          <!-- CENTER STITCHED BINDING SPINE (Visible Twisted Silk Thread Loops Holding the Folded Pages!) -->
+          {@render stitchedSpineGutter()}
 
-          <!-- RIGHT PAGE: THE TRUTH ("How It Actually Felt") -->
-          <section class="washi-page right-leaf" aria-label="Right Page: The Truth">
-            <div class="kyokaku-frame">
-              <header class="folio-head">
-                <div>
-                  <span class="woodblock-kicker truth">THE TRUTH · HOW IT ACTUALLY FELT</span>
-                  <div class="vitality-strokes">
-                    <span>Energy <b>{currentEntry.energy_level ?? '—'}</b></span>
-                    <span class="sep">·</span>
-                    <span>Calm <b>{currentEntry.calm_level ?? '—'}</b></span>
+          <!-- RIGHT PAGE: 心 THE TRUTH ("How It Actually Felt") -->
+          <section
+            class={['washi-leaf right-leaf', dragOverSide === 'right_truth' && 'drop-highlight']}
+            aria-label="Right Page: The Truth"
+            ondragover={(e) => {
+              e.preventDefault();
+              dragOverSide = 'right_truth';
+            }}
+            ondragleave={() => (dragOverSide = null)}
+            ondrop={(e) => void handleFileDrop('right_truth', e)}
+          >
+            <div class="washi-paper-bg" aria-hidden="true"></div>
+            <div class="kyokaku-page">
+              <header class="page-head">
+                <div class="head-date">
+                  <span class="kanji-side-mark truth">心</span>
+                  <div>
+                    <strong class="truth-heading">How It Actually Felt</strong>
+                    <span class="folio-sub">
+                      Energy {currentEntry.energy_level ?? '—'} · Calm {currentEntry.calm_level ?? '—'}
+                    </span>
                   </div>
                 </div>
-                <button type="button" class="stamp-action-btn" onclick={onNewSpread}>
-                  ＋ New Folio
-                </button>
               </header>
 
-              <!-- Brush-stroke Emotion Blend Strip -->
-              <div class="emotion-wash-bar" aria-label="Blended emotions">
-                {#if currentEntry.emotions.length === 0}
-                  <span class="quiet-note">Unmarked heart · pure quiet paper</span>
-                {:else}
-                  {#each currentEntry.emotions as emo (`${emo.kind}-${emo.label ?? ''}`)}
-                    <div class="brush-emotion">
-                      <div class="brush-emo-top">
-                        <span>{formatEmotionLabel(emo.kind, emo.label)}</span>
-                        <small>{emo.intensity}%</small>
+              {#if currentEntry.burned_at}
+                <div class="ash-memorial">
+                  <span>静 · Stillness After Letting Go</span>
+                </div>
+              {:else if isCapsuleLocked}
+                <div class="capsule-sealed">
+                  <p>The honest reflection beneath this seal awaits its day.</p>
+                </div>
+              {:else}
+                <!-- Quiet Ink-Brush Emotion Marks -->
+                {#if currentEntry.emotions.length > 0}
+                  <div class="emotion-marks" aria-label="Blended emotions">
+                    {#each currentEntry.emotions as emo (`${emo.kind}-${emo.label ?? ''}`)}
+                      <div class="emo-mark">
+                        <div class="emo-top">
+                          <span>{formatEmotionLabel(emo.kind, emo.label)}</span>
+                          <small>{emo.intensity}%</small>
+                        </div>
+                        <span class="emo-brush"><i style="width: {emo.intensity}%;"></i></span>
                       </div>
-                      <span class="brush-stroke-track">
-                        <i style="width: {emo.intensity}%;"></i>
-                      </span>
-                    </div>
-                  {/each}
-                {/if}
-              </div>
-
-              <textarea
-                class="washi-editor truth-editor"
-                value={currentEntry.truth_narrative}
-                placeholder="Now write how it *actually* felt beneath the surface..."
-                aria-label="How it actually felt"
-                oninput={(e) => patchCurrent({ truth_narrative: e.currentTarget.value })}
-              ></textarea>
-
-              <div class="somatic-block">
-                <label class="somatic-line">
-                  <span>Body</span>
-                  <input
-                    type="text"
-                    value={currentEntry.body_feel}
-                    placeholder="Tight shoulders, warm hands, quiet breath..."
-                    oninput={(e) => patchCurrent({ body_feel: e.currentTarget.value })}
-                  />
-                </label>
-
-                {#if currentEntry.tags.length > 0}
-                  <div class="seal-tags">
-                    {#each currentEntry.tags as tag (tag)}
-                      <span>#{tag}</span>
                     {/each}
                   </div>
                 {/if}
-              </div>
 
-              <footer class="folio-foot right-foot">
-                <div class="bead-scrubber" aria-label="Folio beads">
-                  {#each spreads as sp, idx (sp.entry.id)}
-                    <button
-                      type="button"
-                      class={['folio-bead', idx === currentIndex && 'current']}
-                      onclick={() => onSelectIndex(idx)}
-                      title={`${sp.entry.entry_date} — ${sp.entry.title || 'Untitled'}`}
-                      aria-label={`Jump to spread ${idx + 1}`}
-                    ></button>
-                  {/each}
+                <div class="scrollable-ink-area">
+                  <textarea
+                    class="washi-writing truth-writing"
+                    value={currentEntry.truth_narrative}
+                    placeholder="Write how today *actually* felt beneath the surface..."
+                    aria-label="How it actually felt"
+                    oninput={(e) => patchCurrent({ truth_narrative: e.currentTarget.value })}
+                  ></textarea>
+
+                  <!-- Placed Artifacts on Right Page -->
+                  {#if rightAttachments.length > 0}
+                    <div class="placed-artifacts">
+                      {#each rightAttachments as att (att.id)}
+                        {#if att.kind === 'photo_ascii_polaroid'}
+                          <figure class="washi-polaroid">
+                            <button type="button" class="rm-att" onclick={() => void onDeleteAttachment(att.id)}>×</button>
+                            <pre>{att.ascii_payload}</pre>
+                            <figcaption>{att.title}</figcaption>
+                          </figure>
+                        {:else if att.kind === 'margin_note'}
+                          <aside class={['fusen-slip', att.title || 'ochre']}>
+                            <button type="button" class="rm-att" onclick={() => void onDeleteAttachment(att.id)}>×</button>
+                            <p>{att.ascii_payload}</p>
+                          </aside>
+                        {:else if att.kind === 'voice_memo'}
+                          <div class="voice-strip">
+                            <span>♪ {att.title}</span>
+                            <code>{att.ascii_payload}</code>
+                            <small>{((att.duration_ms ?? 0) / 1000).toFixed(1)}s</small>
+                            <button type="button" class="rm-att inline" onclick={() => void onDeleteAttachment(att.id)}>×</button>
+                          </div>
+                        {:else if att.kind === 'ink_doodle' && att.blob_ref}
+                          <figure class="ink-sketch-card">
+                            <button type="button" class="rm-att" onclick={() => void onDeleteAttachment(att.id)}>×</button>
+                            <img src={att.blob_ref} alt={att.title} />
+                            <figcaption>{att.title}</figcaption>
+                          </figure>
+                        {/if}
+                      {/each}
+                    </div>
+                  {/if}
+
+                  <!-- Folded Rice-Paper Secret Flap -->
+                  {#if currentEntry.sealed_flap}
+                    <div class={['secret-flap-pocket', flapOpen && 'unfolded']}>
+                      <button
+                        type="button"
+                        class="flap-toggle"
+                        onclick={() => (flapOpen = !flapOpen)}
+                      >
+                        <span>封 · {flapOpen ? 'Fold Secret Flap Shut' : 'Unfold Private Paper Flap'}</span>
+                      </button>
+                      {#if flapOpen}
+                        <p class="flap-body">{currentEntry.sealed_flap}</p>
+                      {/if}
+                    </div>
+                  {/if}
                 </div>
 
+                <div class="somatic-row">
+                  <label class="body-line">
+                    <span>身 Body</span>
+                    <input
+                      type="text"
+                      value={currentEntry.body_feel}
+                      placeholder="Warm hands, heavy eyes, quiet breath..."
+                      oninput={(e) => patchCurrent({ body_feel: e.currentTarget.value })}
+                    />
+                  </label>
+                  {#if currentEntry.tags.length > 0}
+                    <div class="margin-tags">
+                      {#each currentEntry.tags as tag (tag)}
+                        <span>#{tag}</span>
+                      {/each}
+                    </div>
+                  {/if}
+                </div>
+              {/if}
+
+              <footer class="leaf-foot">
+                <span class="kanji-folio">
+                  {currentIndex + 1} / {spreads.length}
+                </span>
                 <button
                   type="button"
-                  class="peel-corner next"
+                  class="turn-link"
                   disabled={!canGoNext}
                   onclick={() => triggerFlip('next')}
                   aria-label="Flip to next spread"
-                  title={canGoNext ? 'Click or drag right edge to turn forward' : 'Latest folio'}
                 >
                   Next Folio →
                 </button>
               </footer>
             </div>
 
-            <!-- Interactive drag-to-peel right margin zone -->
             {#if canGoNext}
               <div
-                class="drag-peel-zone right"
+                class="drag-peel-margin right"
                 role="presentation"
                 onpointerdown={(e) => startEdgeDrag('next', e)}
                 onpointermove={moveEdgeDrag}
                 onpointerup={endEdgeDrag}
                 onpointercancel={endEdgeDrag}
-                title="Drag left to peel page forward"
+                title="Drag left to turn forward"
               ></div>
             {/if}
           </section>
         {:else if activeTab === 'index'}
-          <section class="washi-page left-leaf" aria-label="Table of Contents">
-            <div class="kyokaku-frame">
-              <span class="woodblock-kicker">目次 · TABLE OF CONTENTS</span>
-              <h2 class="woodblock-title">Chronicle of Folios</h2>
+          <section class="washi-leaf left-leaf" aria-label="Table of Contents">
+            <div class="washi-paper-bg" aria-hidden="true"></div>
+            <div class="kyokaku-page">
+              <span class="folio-sub">目次 · TABLE OF CONTENTS</span>
+              <h2 class="tab-title">Chronicle of Folios</h2>
               <div class="toc-list">
                 {#each spreads as item, idx (item.entry.id)}
                   <button
                     type="button"
-                    class={['toc-entry', idx === currentIndex && 'active']}
+                    class={['toc-item', idx === currentIndex && 'active']}
                     onclick={() => {
                       onSelectIndex(idx);
                       activeTab = 'spread';
@@ -495,56 +690,47 @@
                     <span class="toc-date">{item.entry.entry_date}</span>
                     <span class="toc-name">{item.entry.title || 'Untitled Folio'}</span>
                     {#if item.entry.is_bookmarked}
-                      <span class="toc-shiori">栞</span>
+                      <span class="toc-mark">栞</span>
                     {/if}
                   </button>
                 {/each}
               </div>
-              <button type="button" class="stamp-action-btn" onclick={onNewSpread}>
+              <button type="button" class="woodblock-btn" onclick={onNewSpread}>
                 ＋ Bind New Daily Folio
               </button>
             </div>
           </section>
 
-          <div class="hashira-spine" aria-hidden="true">
-            <span class="gyobi top"></span>
-            <span class="silk-stitch-knot"></span>
-            <span class="silk-stitch-knot"></span>
-            <span class="gyobi bottom"></span>
-          </div>
+          {@render stitchedSpineGutter()}
 
-          <section class="washi-page right-leaf" aria-label="Silk Ribbon Bookmarks">
-            <div class="kyokaku-frame">
-              <span class="woodblock-kicker truth">栞 · SILK RIBBON BOOKMARKS</span>
-              <h2 class="woodblock-title">Pinned Reflections</h2>
-              {#if spreads.filter((s) => s.entry.is_bookmarked).length === 0}
-                <p class="quiet-note">
-                  Click the crimson silk ribbon at the center spine to pin any meaningful spread.
-                </p>
-              {:else}
-                <div class="toc-list">
-                  {#each spreads.filter((s) => s.entry.is_bookmarked) as pinned (pinned.entry.id)}
-                    <button
-                      type="button"
-                      class="toc-entry"
-                      onclick={() => jumpToEntry(pinned.entry.id)}
-                    >
-                      <span class="toc-date">{pinned.entry.entry_date}</span>
-                      <span class="toc-name">{pinned.entry.title || 'Untitled Folio'}</span>
-                      <span class="toc-shiori">栞</span>
-                    </button>
-                  {/each}
-                </div>
-              {/if}
+          <section class="washi-leaf right-leaf" aria-label="Silk Ribbon Bookmarks">
+            <div class="washi-paper-bg" aria-hidden="true"></div>
+            <div class="kyokaku-page">
+              <span class="folio-sub">栞 · PINNED SILK RIBBONS</span>
+              <h2 class="tab-title">Bookmarked Spreads</h2>
+              <div class="toc-list">
+                {#each spreads.filter((s) => s.entry.is_bookmarked) as pinned (pinned.entry.id)}
+                  <button
+                    type="button"
+                    class="toc-item"
+                    onclick={() => jumpToEntry(pinned.entry.id)}
+                  >
+                    <span class="toc-date">{pinned.entry.entry_date}</span>
+                    <span class="toc-name">{pinned.entry.title || 'Untitled Folio'}</span>
+                    <span class="toc-mark">栞</span>
+                  </button>
+                {/each}
+              </div>
             </div>
           </section>
         {:else if activeTab === 'search'}
-          <section class="washi-page left-leaf" aria-label="Search Volume">
-            <div class="kyokaku-frame">
-              <span class="woodblock-kicker">探 · FTS5 FULL-TEXT SEARCH</span>
-              <h2 class="woodblock-title">Search Ink &amp; Memory</h2>
+          <section class="washi-leaf left-leaf" aria-label="Search Volume">
+            <div class="washi-paper-bg" aria-hidden="true"></div>
+            <div class="kyokaku-page">
+              <span class="folio-sub">探 · LOCAL SQLITE FTS5</span>
+              <h2 class="tab-title">Search Ink &amp; Memory</h2>
               <form
-                class="search-row"
+                class="search-bar"
                 onsubmit={(e) => {
                   e.preventDefault();
                   void runSearch();
@@ -556,41 +742,33 @@
                   placeholder="Search words, feelings, or tags..."
                   aria-label="Search journal entries"
                 />
-                <button type="submit" class="stamp-action-btn">
+                <button type="submit" class="woodblock-btn">
                   {searching ? 'Searching...' : 'Search'}
                 </button>
               </form>
-              <p class="quiet-note">
-                Runs locally against SQLite FTS5. Sealed flaps, burned pages, and future time
-                capsules are strictly excluded.
-              </p>
             </div>
           </section>
 
-          <div class="hashira-spine" aria-hidden="true">
-            <span class="gyobi top"></span>
-            <span class="silk-stitch-knot"></span>
-            <span class="silk-stitch-knot"></span>
-            <span class="gyobi bottom"></span>
-          </div>
+          {@render stitchedSpineGutter()}
 
-          <section class="washi-page right-leaf" aria-label="Search Results">
-            <div class="kyokaku-frame">
-              <span class="woodblock-kicker truth">RESULTS</span>
-              <h2 class="woodblock-title">
+          <section class="washi-leaf right-leaf" aria-label="Search Results">
+            <div class="washi-paper-bg" aria-hidden="true"></div>
+            <div class="kyokaku-page">
+              <span class="folio-sub">RESULTS</span>
+              <h2 class="tab-title">
                 {searchHits.length} {searchHits.length === 1 ? 'Match' : 'Matches'}
               </h2>
               <div class="toc-list">
                 {#each searchHits as hit (hit.entry_id)}
                   <button
                     type="button"
-                    class="toc-entry hit-card"
+                    class="toc-item hit"
                     onclick={() => jumpToEntry(hit.entry_id)}
                   >
                     <div>
                       <span class="toc-date">{hit.entry_date}</span>
-                      <strong class="hit-heading">{hit.title || 'Untitled Folio'}</strong>
-                      <p class="hit-snip">{hit.snippet}</p>
+                      <strong>{hit.title || 'Untitled Folio'}</strong>
+                      <p>{hit.snippet}</p>
                     </div>
                   </button>
                 {/each}
@@ -598,24 +776,25 @@
             </div>
           </section>
         {:else if activeTab === 'theme'}
-          <section class="washi-page left-leaf" aria-label="Paper Themes">
-            <div class="kyokaku-frame">
-              <span class="woodblock-kicker">墨 · PAPER &amp; INK CRAFT</span>
-              <h2 class="woodblock-title">Handmade Paper Palette</h2>
-              <div class="theme-stack">
+          <section class="washi-leaf left-leaf" aria-label="Antique Paper Palettes">
+            <div class="washi-paper-bg" aria-hidden="true"></div>
+            <div class="kyokaku-page">
+              <span class="folio-sub">墨 · ANTIQUE PAPER &amp; INK CRAFT</span>
+              <h2 class="tab-title">Handmade Paper Palette</h2>
+              <div class="palette-list">
                 {#each themeList as item (item.id)}
                   <button
                     type="button"
-                    class={['theme-swatch', book.theme === item.id && 'selected']}
+                    class={['palette-card', book.theme === item.id && 'selected']}
                     onclick={() => onChangeTheme(item.id)}
                   >
                     <span
-                      class="swatch-tile"
+                      class="palette-chip"
                       style="background: {item.paperBase}; color: {item.inkPrimary}; border-color: {item.vermilion};"
                     >
                       {item.kanji}
                     </span>
-                    <span class="swatch-copy">
+                    <span class="palette-copy">
                       <strong>{item.name}</strong>
                       <small>{item.tagline}</small>
                     </span>
@@ -625,35 +804,32 @@
             </div>
           </section>
 
-          <div class="hashira-spine" aria-hidden="true">
-            <span class="gyobi top"></span>
-            <span class="silk-stitch-knot"></span>
-            <span class="silk-stitch-knot"></span>
-            <span class="gyobi bottom"></span>
-          </div>
+          {@render stitchedSpineGutter()}
 
-          <section class="washi-page right-leaf" aria-label="Sumi-e ASCII Scene Gallery">
-            <div class="kyokaku-frame">
-              <span class="woodblock-kicker truth">山水 · GPU SUMI-E GALLERY</span>
-              <h2 class="woodblock-title">High-Render Living Scenes</h2>
-              <div class="sumi-painting-frame gallery-preview">
+          <section class="washi-leaf right-leaf" aria-label="Sumi-e Masterwork Gallery">
+            <div class="washi-paper-bg" aria-hidden="true"></div>
+            <div class="kyokaku-page">
+              <span class="folio-sub">山水 · 60FPS GPU SUMI-E MASTERWORKS</span>
+              <h2 class="tab-title">Living Ink Gallery</h2>
+              <div class="sumi-art-window gallery">
                 <SumiAsciiCanvas
                   scene={activeScene}
                   theme={book.theme}
+                  mode={asciiMode}
                   intensity={0.82}
-                  densityScale={1.1}
-                  ariaLabel="Interactive Sumi-e scene preview"
+                  densityScale={1.08}
+                  ariaLabel="Interactive Sumi-e masterwork gallery preview"
                 />
               </div>
-              <div class="scene-selector-grid">
-                {#each sceneKeys as key (key)}
+              <div class="scene-picker">
+                {#each sceneList as sc (sc.id)}
                   <button
                     type="button"
-                    class={['scene-btn', activeScene === key && 'selected']}
-                    onclick={() => (sceneOverride = key)}
+                    class={['scene-opt', activeScene === sc.id && 'selected']}
+                    onclick={() => (sceneOverride = sc.id)}
                   >
-                    <b>{SCENE_LABELS[key].kanji}</b>
-                    <span>{SCENE_LABELS[key].name}</span>
+                    <b>{sc.kanji}</b>
+                    <span>{sc.name}</span>
                   </button>
                 {/each}
               </div>
@@ -665,130 +841,114 @@
         <PageCurlCanvas progress={curlProgress} direction={curlDirection} {palette} />
       </div>
 
-      <!-- Multi-Sheet Stacked Paper Thickness (Right) -->
-      <div class="deckle-stack right" aria-hidden="true"></div>
+      <!-- Right Folded Fukurotoji Multi-Leaf Stack -->
+      <div class="fukurotoji-stack right" aria-hidden="true"></div>
 
-      <!-- Hand-Cut Washi Fore-Edge Bookmark Slips -->
-      <nav class="washi-slips" aria-label="Book edge tabs">
-        <button
-          type="button"
-          class={['washi-slip', activeTab === 'spread' && 'active']}
-          onclick={() => (activeTab = 'spread')}
-        >
+      <!-- Peeking Dyed Washi Fore-Edge Navigation Slips -->
+      <nav class="fore-edge-slips" aria-label="Book edge tabs">
+        <button type="button" class={['edge-slip', activeTab === 'spread' && 'active']} onclick={() => (activeTab = 'spread')}>
           <b>頁</b>
           <span>Spread</span>
         </button>
-        <button
-          type="button"
-          class={['washi-slip', activeTab === 'index' && 'active']}
-          onclick={() => (activeTab = 'index')}
-        >
+        <button type="button" class={['edge-slip', activeTab === 'index' && 'active']} onclick={() => (activeTab = 'index')}>
           <b>目</b>
           <span>Index</span>
         </button>
-        <button
-          type="button"
-          class={['washi-slip', activeTab === 'search' && 'active']}
-          onclick={() => (activeTab = 'search')}
-        >
+        <button type="button" class={['edge-slip', activeTab === 'search' && 'active']} onclick={() => (activeTab = 'search')}>
           <b>探</b>
           <span>Search</span>
         </button>
-        <button
-          type="button"
-          class={['washi-slip', activeTab === 'theme' && 'active']}
-          onclick={() => (activeTab = 'theme')}
-        >
+        <button type="button" class={['edge-slip', activeTab === 'theme' && 'active']} onclick={() => (activeTab = 'theme')}>
           <b>墨</b>
-          <span>Theme</span>
+          <span>Paper</span>
         </button>
-        <button type="button" class="washi-slip shelf-slip" onclick={onOpenShelf}>
+        <button type="button" class="edge-slip shelf-slip" onclick={onOpenShelf}>
           <b>架</b>
           <span>Shelf</span>
         </button>
       </nav>
     </div>
 
-    <!-- Sculpted Curved Bottom Page-Edge Arch Shadow -->
-    <div class="curved-bottom-edge" aria-hidden="true">
-      <div class="bottom-arch left"></div>
-      <div class="bottom-arch-pinch"></div>
-      <div class="bottom-arch right"></div>
+    <!-- Curved Sculpted Bottom Fore-Edge Page Arch -->
+    <div class="curved-foot-arch" aria-hidden="true">
+      <div class="arch-half left"></div>
+      <div class="arch-spine-dip"></div>
+      <div class="arch-half right"></div>
     </div>
   </div>
+
+  <!-- Slim Lacquered Suzuribako Calligraphy Workbench Rail -->
+  {#if currentEntry}
+    <SuzuribakoWorkbench
+      entry={currentEntry}
+      {asciiMode}
+      {onChangeAsciiMode}
+      onPatchEntry={patchCurrent}
+      {onAddAttachment}
+      onToggleBookmark={(mark) => onToggleBookmark(currentEntry.id, mark)}
+      onBurnEntry={(hardWipe) => onBurnEntry(currentEntry.id, hardWipe)}
+      {onNewSpread}
+    />
+  {/if}
 </div>
 
 <style>
-  .open-desk {
+  .sanctuary-desk {
     width: 100%;
     height: 100%;
-    padding: 16px 70px 22px 20px;
+    padding: 8px 66px 12px 22px;
     display: flex;
-    align-items: stretch;
-    justify-content: center;
+    flex-direction: column;
+    gap: 6px;
   }
 
-  .wahon-boards {
+  .desk-top-whisper {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 0 6px;
+    color: rgba(238, 222, 196, 0.72);
+    font-size: 0.74rem;
+    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
+  }
+
+  .whisper-link {
+    background: none;
+    border: none;
+    color: rgba(242, 226, 198, 0.85);
+    font-family: var(--font-serif);
+    font-size: 0.76rem;
+    cursor: pointer;
+    padding: 2px 4px;
+  }
+
+  .whisper-link:hover {
+    color: #fff2db;
+  }
+
+  .whisper-status {
+    font-style: italic;
+  }
+
+  .open-wahon-book {
     position: relative;
-    width: 100%;
-    height: 100%;
-    padding: 8px 13px 12px;
+    flex: 1;
+    min-height: 0;
+    padding: 8px 12px 9px;
     background-color: var(--cover-base);
     background-image:
-      var(--brocade-url),
-      linear-gradient(160deg, var(--cover-base) 0%, var(--cover-accent) 100%);
-    border-radius: 9px 12px 12px 9px;
-    border: 1px solid var(--cover-border);
+      linear-gradient(0deg, var(--cloth-tint), var(--cloth-tint)),
+      var(--cloth-url);
+    background-size: cover;
+    border-radius: 6px 9px 9px 6px;
     box-shadow:
-      0 34px 72px var(--shadow-color),
-      inset 0 1px 0 rgba(255, 240, 215, 0.14);
+      0 26px 60px var(--shadow-color),
+      inset 0 1px 1px rgba(255, 244, 220, 0.16);
     display: flex;
     flex-direction: column;
   }
 
-  /* Whisper-quiet top board edge (hover-brightened, never feels like a square app chrome bar) */
-  .board-top-rim {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    padding: 0 6px 6px;
-    color: rgba(244, 234, 216, 0.62);
-    font-size: 0.72rem;
-    letter-spacing: 0.06em;
-    opacity: 0.72;
-    transition: opacity 0.2s ease;
-  }
-
-  .wahon-boards:hover .board-top-rim {
-    opacity: 1;
-  }
-
-  .rim-meta {
-    font-style: italic;
-  }
-
-  .rim-win-group {
-    display: flex;
-    gap: 5px;
-  }
-
-  .rim-ink-btn {
-    background: transparent;
-    border: 1px solid rgba(230, 204, 158, 0.22);
-    color: rgba(245, 236, 220, 0.85);
-    font-family: var(--font-serif);
-    font-size: 0.72rem;
-    padding: 2px 8px;
-    border-radius: 2px;
-    cursor: pointer;
-    transition: background 0.16s ease;
-  }
-
-  .rim-ink-btn:hover {
-    background: rgba(181, 50, 42, 0.78);
-  }
-
-  .book-chassis {
+  .book-body-row {
     position: relative;
     flex: 1;
     min-height: 0;
@@ -796,97 +956,93 @@
     align-items: stretch;
   }
 
-  /* Hanging Crimson Silk Shiori Ribbon Bookmark */
   .shiori-ribbon {
     position: absolute;
     top: -10px;
     left: 50%;
     transform: translateX(-50%);
-    z-index: 16;
+    z-index: 18;
     width: 28px;
-    height: 46px;
+    height: 44px;
     border: none;
-    background: linear-gradient(180deg, #871f18 0%, #bf352c 70%, #9b261f 100%);
-    color: #fbf3e4;
+    background: linear-gradient(180deg, #7f1c16 0%, #b5322a 72%, #8c2019 100%);
+    color: #fbf2e2;
     clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 80%, 0 100%);
-    box-shadow: 0 8px 16px rgba(0, 0, 0, 0.45);
+    box-shadow: 0 8px 16px rgba(0, 0, 0, 0.48);
     cursor: pointer;
-    padding-top: 8px;
+    padding-top: 7px;
     display: flex;
     justify-content: center;
-    align-items: flex-start;
-    transition: height 0.24s cubic-bezier(0.22, 0.84, 0.28, 1);
-  }
-
-  .shiori-ribbon::after {
-    content: '';
-    position: absolute;
-    top: 0;
-    bottom: 6px;
-    left: 3px;
-    right: 3px;
-    border-left: 1px solid rgba(242, 206, 138, 0.4);
-    border-right: 1px solid rgba(242, 206, 138, 0.4);
-    pointer-events: none;
+    transition: height 0.22s ease;
   }
 
   .shiori-ribbon.pinned {
-    height: 62px;
+    height: 58px;
   }
 
-  /* Sculpted Multi-Page Stacked Paper Edges */
-  .deckle-stack {
-    width: 14px;
+  .fukurotoji-stack {
+    width: 15px;
     background: repeating-linear-gradient(
       90deg,
       var(--page-stack) 0px,
-      var(--paper-base) 1.5px,
-      var(--paper-edge) 3px
+      var(--paper-base) 1.6px,
+      var(--paper-edge) 3.2px
     );
-    border-top: 1px solid rgba(0, 0, 0, 0.2);
-    border-bottom: 1px solid rgba(0, 0, 0, 0.24);
+    border-top: 1px solid rgba(40, 24, 12, 0.25);
+    border-bottom: 1px solid rgba(40, 24, 12, 0.3);
   }
 
-  .deckle-stack.left {
+  .fukurotoji-stack.left {
     border-radius: 5px 0 0 5px;
-    box-shadow: inset -4px 0 7px rgba(0, 0, 0, 0.26);
+    box-shadow: inset -4px 0 7px rgba(32, 18, 8, 0.32);
   }
 
-  .deckle-stack.right {
+  .fukurotoji-stack.right {
     border-radius: 0 5px 5px 0;
-    box-shadow: inset 4px 0 7px rgba(0, 0, 0, 0.26);
+    box-shadow: inset 4px 0 7px rgba(32, 18, 8, 0.32);
   }
 
-  /* Sculpted Curved Open Two-Page Washi Spread */
   .curved-spread {
     position: relative;
     flex: 1;
     min-width: 0;
     display: grid;
-    grid-template-columns: 1fr 28px 1fr;
-    background-color: var(--paper-base);
+    grid-template-columns: 1fr 46px 1fr;
+    background: var(--paper-base);
     color: var(--ink-primary);
-    box-shadow:
-      0 2px 12px rgba(0, 0, 0, 0.35),
-      inset 0 0 0 1px rgba(0, 0, 0, 0.14);
     overflow: hidden;
   }
 
-  /* Real 3D Cylindrical Page Illumination + Kozo-Bark Washi Grain */
-  .washi-page {
+  .washi-leaf {
     position: relative;
-    padding: 15px 18px 15px;
+    padding: 13px 15px;
     display: flex;
     flex-direction: column;
     min-height: 0;
     overflow: hidden;
-    background-color: var(--paper-base);
-    background-image: var(--washi-url);
-    background-size: 256px 256px;
   }
 
-  .left-leaf::before,
-  .right-leaf::before {
+  .washi-leaf.drop-highlight {
+    outline: 2px dashed var(--vermilion);
+    outline-offset: -8px;
+  }
+
+  /* Real 150-Year Kozo Washi Background Plate + Cylindrical Page Curvature Lighting */
+  .washi-paper-bg {
+    position: absolute;
+    inset: 0;
+    background-color: var(--paper-base);
+    background-image:
+      linear-gradient(0deg, var(--paper-tint), var(--paper-tint)),
+      url('/assets/materials/washi_kozo.jpg');
+    background-size: 100% 100%, cover;
+    filter: var(--paper-filter);
+    pointer-events: none;
+    z-index: 0;
+  }
+
+  .left-leaf::after,
+  .right-leaf::after {
     content: '';
     position: absolute;
     inset: 0;
@@ -894,491 +1050,551 @@
     z-index: 1;
   }
 
-  /* Cylindrical convex curvature highlight + deep spine fold valley shadow */
-  .left-leaf::before {
+  /* Steep upward arch shadow right out of the stitched silk spine holes! */
+  .left-leaf::after {
     background: linear-gradient(
       90deg,
-      rgba(0, 0, 0, 0.08) 0%,
-      rgba(255, 250, 238, 0.09) 24%,
-      rgba(255, 252, 242, 0.12) 56%,
-      rgba(0, 0, 0, 0.04) 84%,
+      rgba(52, 34, 16, 0.14) 0%,
+      rgba(255, 250, 236, 0.12) 26%,
+      rgba(255, 252, 244, 0.16) 62%,
+      rgba(48, 30, 14, 0.08) 86%,
       var(--paper-gutter) 100%
     );
   }
 
-  .right-leaf::before {
+  .right-leaf::after {
     background: linear-gradient(
       90deg,
       var(--paper-gutter) 0%,
-      rgba(0, 0, 0, 0.05) 16%,
-      rgba(255, 252, 242, 0.12) 44%,
-      rgba(255, 250, 238, 0.08) 76%,
-      rgba(0, 0, 0, 0.09) 100%
+      rgba(48, 30, 14, 0.08) 14%,
+      rgba(255, 252, 244, 0.16) 38%,
+      rgba(255, 250, 236, 0.12) 74%,
+      rgba(52, 34, 16, 0.14) 100%
     );
   }
 
-  /* Authentic Edo Woodblock Page Frame (Kyokaku: outer thick brush + inner fine hairline) */
-  .kyokaku-frame {
+  .kyokaku-page {
     position: relative;
     z-index: 2;
     flex: 1;
     min-height: 0;
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    padding: 14px 18px 12px;
-    border: 1.5px solid var(--ink-muted);
-    outline: 1px solid var(--paper-rule);
+    gap: 8px;
+    padding: 11px 14px 9px;
+    border: 1.5px solid rgba(46, 34, 22, 0.56);
+    outline: 1px solid rgba(46, 34, 22, 0.2);
     outline-offset: -4px;
   }
 
-  /* Center Hashira (Woodblock Spine Column + Braided Silk Binding Knots) */
-  .hashira-spine {
+  /* Visible Thread-Stitched Spine Margin Holding the Folded Signatures Together */
+  .stitched-spine-gutter {
     position: relative;
-    z-index: 3;
-    background: linear-gradient(
-      90deg,
-      rgba(0, 0, 0, 0.18) 0%,
-      var(--paper-gutter) 44%,
-      rgba(0, 0, 0, 0.42) 50%,
-      var(--paper-gutter) 56%,
-      rgba(0, 0, 0, 0.14) 100%
-    );
+    z-index: 4;
+    background-color: var(--paper-edge);
+    background-image:
+      linear-gradient(
+        90deg,
+        rgba(38, 24, 12, 0.34) 0%,
+        rgba(24, 14, 6, 0.52) 48%,
+        rgba(12, 7, 3, 0.66) 50%,
+        rgba(24, 14, 6, 0.50) 52%,
+        rgba(38, 24, 12, 0.30) 100%
+      ),
+      url('/assets/materials/washi_kozo.jpg');
+    background-size: 100% 100%, cover;
     display: flex;
     flex-direction: column;
     align-items: center;
-    justify-content: space-between;
-    padding: 16px 0;
+    justify-content: center;
   }
 
-  .gyobi {
-    width: 14px;
-    height: 10px;
-    background: var(--ink-muted);
-    opacity: 0.48;
+  .inner-thread-svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
   }
 
-  .gyobi.top {
-    clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 55%, 0 100%);
-  }
-
-  .gyobi.bottom {
-    clip-path: polygon(0 100%, 100% 100%, 100% 0, 50% 45%, 0 0);
-  }
-
-  .silk-stitch-knot {
-    width: 14px;
-    height: 3.5px;
-    border-radius: 2px;
-    background: linear-gradient(180deg, #f6e3ba, var(--cover-stitch), #6e4e22);
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.65);
-  }
-
-  .hashira-vertical-title {
+  .hanshin-title {
+    position: relative;
+    z-index: 2;
     writing-mode: vertical-rl;
-    font-size: 0.64rem;
-    letter-spacing: 0.16em;
-    color: var(--ink-muted);
-    opacity: 0.72;
-    max-height: 180px;
+    font-size: 0.62rem;
+    letter-spacing: 0.18em;
+    color: var(--ink-primary);
+    opacity: 0.58;
+    max-height: 160px;
     overflow: hidden;
   }
 
-  .hashira-folio {
+  .hanshin-num {
+    position: absolute;
+    bottom: 14px;
     font-family: var(--font-mono);
-    font-size: 0.6rem;
-    color: var(--ink-muted);
-    opacity: 0.7;
+    font-size: 0.58rem;
+    color: var(--ink-primary);
+    opacity: 0.58;
   }
 
-  .folio-head {
+  .page-head {
     display: flex;
     justify-content: space-between;
-    align-items: flex-start;
-    gap: 10px;
+    align-items: center;
     border-bottom: 1px solid var(--paper-rule);
-    padding-bottom: 8px;
+    padding-bottom: 6px;
   }
 
-  .woodblock-kicker {
-    display: block;
-    font-family: var(--font-mono);
-    font-size: 0.6rem;
-    letter-spacing: 0.2em;
-    color: var(--ink-muted);
-    margin-bottom: 3px;
+  .head-date {
+    display: flex;
+    align-items: center;
+    gap: 10px;
   }
 
-  .woodblock-kicker.truth {
+  .kanji-side-mark {
+    width: 28px;
+    height: 28px;
+    border: 1.5px solid var(--ink-muted);
+    display: grid;
+    place-items: center;
+    font-size: 0.96rem;
+    font-weight: 700;
+    color: var(--ink-primary);
+  }
+
+  .kanji-side-mark.truth {
+    border-color: var(--vermilion);
     color: var(--vermilion);
   }
 
-  .date-block time {
-    font-size: 1.04rem;
+  .head-date time,
+  .truth-heading {
+    display: block;
+    font-size: 0.98rem;
     font-weight: 700;
-    letter-spacing: 0.05em;
+    letter-spacing: 0.03em;
   }
 
-  /* High-Render 60fps WebGL2 Sumi-e ASCII Woodblock Painting */
-  .sumi-painting-frame {
-    position: relative;
-    height: 196px;
-    border: 1px solid var(--ink-muted);
-    outline: 1px solid var(--paper-rule);
-    outline-offset: 2px;
-    background: var(--paper-base);
-    overflow: hidden;
-    flex-shrink: 0;
-  }
-
-  .sumi-painting-frame.gallery-preview {
-    height: 245px;
-  }
-
-  .painting-cartouche {
-    position: absolute;
-    right: 6px;
-    bottom: 5px;
+  .folio-sub {
+    display: block;
     font-family: var(--font-mono);
     font-size: 0.6rem;
-    letter-spacing: 0.08em;
-    padding: 2px 7px;
-    background: var(--paper-base);
+    letter-spacing: 0.12em;
     color: var(--ink-muted);
-    border: 1px solid var(--paper-rule);
-    opacity: 0.88;
+    text-transform: uppercase;
   }
 
-  .brush-title-input {
+  /* Museum-Grade Sumi-e ASCII Print Multiplied Directly onto Washi */
+  .sumi-art-window {
+    position: relative;
+    height: 184px;
+    flex-shrink: 0;
+    border-bottom: 1px solid var(--paper-rule);
+    padding-bottom: 4px;
+    overflow: hidden;
+  }
+
+  .sumi-art-window.gallery {
+    height: 240px;
+    border: 1px solid var(--paper-rule);
+  }
+
+  .art-colophon {
+    position: absolute;
+    right: 4px;
+    bottom: 4px;
+    font-family: var(--font-mono);
+    font-size: 0.58rem;
+    letter-spacing: 0.08em;
+    color: var(--ink-muted);
+    background: rgba(235, 224, 201, 0.76);
+    padding: 1px 6px;
+  }
+
+  .ink-title-input {
     width: 100%;
     background: transparent;
     border: none;
     border-bottom: 1px solid var(--paper-rule);
-    padding: 2px 0 6px;
+    padding: 2px 0 5px;
     color: var(--ink-primary);
     font-family: var(--font-serif);
-    font-size: 1.24rem;
+    font-size: 1.18rem;
     font-weight: 700;
     outline: none;
+    mix-blend-mode: multiply;
     user-select: text;
   }
 
-  .washi-editor {
+  .scrollable-ink-area {
     flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding-right: 4px;
+  }
+
+  .washi-writing {
     width: 100%;
-    min-height: 100px;
+    min-height: 118px;
+    flex: 1;
     resize: none;
     border: none;
     outline: none;
     background: repeating-linear-gradient(
       180deg,
       transparent 0px,
-      transparent 28px,
-      var(--paper-rule) 29px
+      transparent 27px,
+      var(--paper-rule) 28px
     );
     color: var(--ink-primary);
     font-family: var(--font-serif);
-    font-size: 0.96rem;
-    line-height: 29px;
+    font-size: 0.94rem;
+    line-height: 28px;
     padding: 1px 2px;
+    mix-blend-mode: multiply;
     user-select: text;
   }
 
-  .vitality-strokes {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-family: var(--font-mono);
-    font-size: 0.7rem;
-    color: var(--ink-muted);
+  .washi-writing.compact {
+    min-height: 84px;
   }
 
-  .vitality-strokes b {
-    color: var(--ink-primary);
-  }
-
-  .sep {
-    opacity: 0.4;
-  }
-
-  .stamp-action-btn {
-    background: transparent;
-    border: 1px solid var(--vermilion);
-    color: var(--vermilion);
-    font-family: var(--font-serif);
-    font-size: 0.76rem;
-    letter-spacing: 0.04em;
-    padding: 4px 10px;
-    border-radius: 2px;
-    cursor: pointer;
-    transition: background 0.16s ease, color 0.16s ease;
-  }
-
-  .stamp-action-btn:hover {
-    background: var(--vermilion);
-    color: #fdf6ea;
-  }
-
-  /* Hand-inked Brush Emotion Blend Strip (replaces rounded web pills) */
-  .emotion-wash-bar {
+  .emotion-marks {
     display: flex;
     flex-wrap: wrap;
-    gap: 14px;
-    padding: 4px 0 6px;
+    gap: 12px;
+    padding-bottom: 5px;
     border-bottom: 1px dashed var(--paper-rule);
   }
 
-  .brush-emotion {
-    min-width: 112px;
+  .emo-mark {
+    min-width: 100px;
     display: flex;
     flex-direction: column;
-    gap: 3px;
+    gap: 2px;
   }
 
-  .brush-emo-top {
+  .emo-top {
     display: flex;
     justify-content: space-between;
-    align-items: baseline;
-    font-size: 0.75rem;
+    font-size: 0.72rem;
   }
 
-  .brush-emo-top small {
+  .emo-top small {
     font-family: var(--font-mono);
-    font-size: 0.64rem;
+    font-size: 0.62rem;
     color: var(--ink-muted);
   }
 
-  .brush-stroke-track {
+  .emo-brush {
     height: 3px;
     background: var(--paper-rule);
-    overflow: hidden;
   }
 
-  .brush-stroke-track i {
+  .emo-brush i {
     display: block;
     height: 100%;
     background: linear-gradient(90deg, var(--vermilion), var(--ember-gold));
   }
 
-  .quiet-note {
-    margin: 0;
-    font-size: 0.78rem;
-    color: var(--ink-muted);
-    font-style: italic;
-    line-height: 1.5;
-  }
-
-  .somatic-block {
+  /* Placed Expressive Artifacts on the Washi Page */
+  .placed-artifacts {
     display: flex;
     flex-direction: column;
-    gap: 6px;
-    border-top: 1px solid var(--paper-rule);
-    padding-top: 7px;
+    gap: 8px;
   }
 
-  .somatic-line {
-    display: flex;
-    align-items: center;
-    gap: 10px;
+  .washi-polaroid {
+    position: relative;
+    margin: 0;
+    padding: 8px 10px 6px;
+    background: rgba(248, 242, 228, 0.85);
+    border: 1px solid rgba(74, 54, 34, 0.34);
+    box-shadow: 2px 3px 8px rgba(34, 22, 10, 0.14);
+  }
+
+  .washi-polaroid pre {
+    margin: 0;
     font-family: var(--font-mono);
-    font-size: 0.68rem;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
+    font-size: 0.48rem;
+    line-height: 1.04;
+    overflow-x: auto;
+    color: var(--ink-primary);
+  }
+
+  .washi-polaroid figcaption,
+  .ink-sketch-card figcaption {
+    margin-top: 4px;
+    font-size: 0.7rem;
+    font-style: italic;
     color: var(--ink-muted);
   }
 
-  .somatic-line input {
+  .fusen-slip {
+    position: relative;
+    padding: 7px 22px 7px 10px;
+    border-left: 3px solid rgba(46, 32, 18, 0.42);
+    box-shadow: 2px 2px 6px rgba(34, 22, 10, 0.16);
+    font-size: 0.78rem;
+    font-style: italic;
+    color: #211912;
+  }
+
+  .fusen-slip.ochre { background: rgba(232, 207, 160, 0.82); }
+  .fusen-slip.sage { background: rgba(200, 214, 189, 0.82); }
+  .fusen-slip.blush { background: rgba(232, 196, 190, 0.82); }
+  .fusen-slip.indigo { background: rgba(196, 207, 222, 0.82); }
+
+  .fusen-slip p {
+    margin: 0;
+  }
+
+  .voice-strip {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 9px;
+    border: 1px solid var(--paper-rule);
+    background: rgba(120, 90, 56, 0.08);
+    font-size: 0.74rem;
+  }
+
+  .voice-strip code {
+    flex: 1;
+    color: var(--vermilion);
+    letter-spacing: 0.08em;
+    font-size: 0.88rem;
+  }
+
+  .ink-sketch-card {
+    position: relative;
+    margin: 0;
+    padding: 6px;
+    border: 1px dashed var(--paper-rule);
+  }
+
+  .ink-sketch-card img {
+    display: block;
+    width: 100%;
+    max-height: 110px;
+    object-fit: contain;
+    mix-blend-mode: multiply;
+  }
+
+  .rm-att {
+    position: absolute;
+    top: 3px;
+    right: 5px;
+    background: none;
+    border: none;
+    color: var(--ink-muted);
+    cursor: pointer;
+    font-size: 0.85rem;
+  }
+
+  .rm-att.inline {
+    position: static;
+  }
+
+  .secret-flap-pocket {
+    border: 1px dashed var(--vermilion);
+    background: rgba(158, 43, 34, 0.06);
+    padding: 7px 10px;
+  }
+
+  .flap-toggle {
+    background: none;
+    border: none;
+    color: var(--vermilion);
+    font-family: var(--font-serif);
+    font-size: 0.76rem;
+    cursor: pointer;
+    padding: 0;
+  }
+
+  .flap-body {
+    margin: 6px 0 0;
+    font-size: 0.84rem;
+    font-style: italic;
+    color: var(--ink-primary);
+  }
+
+  .continuation-leaf {
+    border-top: 1px dashed var(--paper-rule);
+    padding-top: 6px;
+  }
+
+  .cont-label {
+    font-family: var(--font-mono);
+    font-size: 0.62rem;
+    color: var(--ink-muted);
+  }
+
+  .ash-memorial,
+  .capsule-sealed {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    gap: 8px;
+    color: var(--ink-muted);
+    font-style: italic;
+  }
+
+  .somatic-row {
+    border-top: 1px solid var(--paper-rule);
+    padding-top: 5px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .body-line {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.72rem;
+    color: var(--ink-muted);
+  }
+
+  .body-line input {
     flex: 1;
     background: transparent;
     border: none;
     border-bottom: 1px dashed var(--paper-rule);
     color: var(--ink-primary);
     font-family: var(--font-serif);
-    font-size: 0.84rem;
-    padding: 2px 0;
+    font-size: 0.82rem;
     outline: none;
     user-select: text;
   }
 
-  .seal-tags {
+  .margin-tags {
     display: flex;
-    gap: 8px;
-    flex-wrap: wrap;
+    gap: 7px;
     font-family: var(--font-mono);
-    font-size: 0.68rem;
+    font-size: 0.64rem;
     color: var(--ink-muted);
   }
 
-  .folio-foot {
+  .leaf-foot {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    padding-top: 6px;
+    padding-top: 4px;
     border-top: 1px solid var(--paper-rule);
   }
 
-  .folio-num {
-    font-size: 0.76rem;
-    color: var(--ink-muted);
-    letter-spacing: 0.1em;
-  }
-
-  .peel-corner {
-    background: transparent;
+  .turn-link {
+    background: none;
     border: none;
     color: var(--ink-muted);
     font-family: var(--font-serif);
-    font-size: 0.76rem;
-    letter-spacing: 0.05em;
-    padding: 3px 6px;
+    font-size: 0.74rem;
     cursor: pointer;
-    transition: color 0.16s ease, transform 0.16s ease;
+    padding: 2px 4px;
   }
 
-  .peel-corner:hover:not(:disabled) {
+  .turn-link:hover:not(:disabled) {
     color: var(--vermilion);
-    transform: translateY(-1px);
   }
 
-  .peel-corner:disabled {
-    opacity: 0.3;
+  .turn-link:disabled {
+    opacity: 0.32;
     cursor: default;
   }
 
-  /* Ink Bead Folio Progress Strip (replaces ugly HTML range slider) */
-  .bead-scrubber {
-    display: flex;
-    align-items: center;
-    gap: 7px;
+  .kanji-folio {
+    font-size: 0.72rem;
+    color: var(--ink-muted);
+    letter-spacing: 0.08em;
   }
 
-  .folio-bead {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    padding: 0;
-    border: 1px solid var(--ink-muted);
-    background: transparent;
-    cursor: pointer;
-    transition: transform 0.16s ease, background 0.16s ease;
-  }
-
-  .folio-bead.current {
-    background: var(--vermilion);
-    border-color: var(--vermilion);
-    transform: scale(1.25);
-  }
-
-  /* Interactive Pointer-Drag Page-Curl Margins */
-  .drag-peel-zone {
+  .drag-peel-margin {
     position: absolute;
-    top: 24px;
-    bottom: 24px;
+    top: 20px;
+    bottom: 20px;
     width: 24px;
     z-index: 12;
     cursor: grab;
   }
 
-  .drag-peel-zone:active {
-    cursor: grabbing;
-  }
+  .drag-peel-margin.left { left: 0; }
+  .drag-peel-margin.right { right: 0; }
 
-  .drag-peel-zone.left {
-    left: 0;
-  }
-
-  .drag-peel-zone.right {
-    right: 0;
-  }
-
-  /* Hand-Cut Washi Fore-Edge Bookmark Slips */
-  .washi-slips {
+  /* Peeking Dyed Washi Fore-Edge Navigation Slips */
+  .fore-edge-slips {
     position: absolute;
-    right: -58px;
-    top: 24px;
+    right: -56px;
+    top: 20px;
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 7px;
     z-index: 8;
   }
 
-  .washi-slip {
-    width: 56px;
+  .edge-slip {
+    width: 54px;
     padding: 7px 4px;
-    background: linear-gradient(90deg, var(--paper-edge), var(--paper-base));
-    border: 1px solid rgba(40, 28, 18, 0.28);
+    background-color: var(--paper-edge);
+    background-image: url('/assets/materials/washi_kozo.jpg');
+    background-size: cover;
+    border: 1px solid rgba(46, 30, 16, 0.36);
     border-left: none;
-    border-radius: 0 4px 5px 0;
+    border-radius: 0 3px 4px 0;
     color: var(--ink-muted);
     cursor: pointer;
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 1px;
-    box-shadow: 5px 4px 12px rgba(0, 0, 0, 0.32);
-    transition: transform 0.18s ease, color 0.16s ease;
+    box-shadow: 4px 4px 10px rgba(0, 0, 0, 0.38);
+    transition: transform 0.16s ease;
   }
 
-  .washi-slip b {
-    font-size: 0.94rem;
-  }
-
-  .washi-slip span {
-    font-family: var(--font-mono);
-    font-size: 0.55rem;
-    letter-spacing: 0.04em;
-  }
-
-  .washi-slip.active {
-    color: var(--vermilion);
-    transform: translateX(5px);
-    box-shadow: 7px 5px 14px rgba(0, 0, 0, 0.38);
-  }
-
-  .washi-slip.shelf-slip {
-    margin-top: 14px;
-    background: linear-gradient(90deg, #91241d, #b5322a);
+  .edge-slip b { font-size: 0.9rem; }
+  .edge-slip span { font-family: var(--font-mono); font-size: 0.54rem; }
+  .edge-slip.active { color: var(--vermilion); transform: translateX(5px); }
+  .edge-slip.shelf-slip {
+    margin-top: 12px;
+    background: linear-gradient(90deg, #872018, #a82d23);
     color: #fbf2e3;
   }
 
-  /* Curved 3D Bottom Page-Edge Arch (visualizes sculpted book thickness) */
-  .curved-bottom-edge {
+  .curved-foot-arch {
     height: 9px;
     display: grid;
-    grid-template-columns: 1fr 28px 1fr;
-    padding: 0 14px;
+    grid-template-columns: 1fr 46px 1fr;
+    padding: 0 15px;
   }
 
-  .bottom-arch {
+  .arch-half {
     background: repeating-linear-gradient(
       180deg,
       var(--paper-edge) 0px,
       var(--page-stack) 2px,
-      rgba(0, 0, 0, 0.25) 4px
+      rgba(28, 16, 8, 0.34) 4px
     );
     box-shadow: 0 4px 10px rgba(0, 0, 0, 0.45);
   }
 
-  .bottom-arch.left {
-    border-radius: 0 0 45% 4px / 0 0 6px 2px;
-  }
-
-  .bottom-arch.right {
-    border-radius: 0 0 4px 45% / 0 0 2px 6px;
-  }
-
-  .bottom-arch-pinch {
-    background: linear-gradient(180deg, rgba(0, 0, 0, 0.52), rgba(0, 0, 0, 0.15));
+  .arch-half.left { border-radius: 0 0 42% 4px / 0 0 6px 2px; }
+  .arch-half.right { border-radius: 0 0 4px 42% / 0 0 2px 6px; }
+  .arch-spine-dip {
+    background: linear-gradient(180deg, rgba(20, 11, 5, 0.58), rgba(20, 11, 5, 0.12));
     border-radius: 0 0 50% 50%;
   }
 
-  /* Secondary Book Spreads (Index, Search, Craft/Theme) */
-  .woodblock-title {
+  /* Secondary Tabs */
+  .tab-title {
     margin: 0;
-    font-size: 1.18rem;
-    font-weight: 700;
+    font-size: 1.12rem;
     border-bottom: 1px solid var(--paper-rule);
-    padding-bottom: 8px;
+    padding-bottom: 6px;
   }
 
   .toc-list {
@@ -1386,138 +1602,94 @@
     overflow-y: auto;
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 7px;
   }
 
-  .toc-entry {
+  .toc-item {
     display: flex;
     align-items: center;
     gap: 10px;
     width: 100%;
     text-align: left;
-    padding: 9px 11px;
-    background: transparent;
+    padding: 8px 10px;
+    background: rgba(255, 252, 244, 0.35);
     border: 1px solid var(--paper-rule);
     color: var(--ink-primary);
     font-family: var(--font-serif);
     cursor: pointer;
-    transition: border-color 0.16s ease;
   }
 
-  .toc-entry.active,
-  .toc-entry:hover {
-    border-color: var(--vermilion);
-  }
+  .toc-item.active,
+  .toc-item:hover { border-color: var(--vermilion); }
 
-  .toc-date {
-    font-family: var(--font-mono);
-    font-size: 0.7rem;
-    color: var(--ink-muted);
-    flex-shrink: 0;
-  }
+  .toc-date { font-family: var(--font-mono); font-size: 0.68rem; color: var(--ink-muted); }
+  .toc-name { flex: 1; font-size: 0.88rem; }
+  .toc-mark { color: var(--vermilion); font-weight: 700; }
 
-  .toc-name {
-    flex: 1;
-    font-size: 0.9rem;
-  }
-
-  .toc-shiori {
-    color: var(--vermilion);
-    font-weight: 700;
-  }
-
-  .search-row {
-    display: flex;
-    gap: 8px;
-  }
-
-  .search-row input {
+  .search-bar { display: flex; gap: 8px; }
+  .search-bar input {
     flex: 1;
     padding: 7px 10px;
     border: 1px solid var(--paper-rule);
-    background: transparent;
+    background: rgba(255, 252, 244, 0.45);
     color: var(--ink-primary);
     font-family: var(--font-serif);
     user-select: text;
   }
 
-  .hit-heading {
-    display: block;
-    margin-top: 2px;
-    font-size: 0.9rem;
+  .woodblock-btn {
+    background: transparent;
+    border: 1px solid var(--vermilion);
+    color: var(--vermilion);
+    padding: 5px 12px;
+    font-family: var(--font-serif);
+    cursor: pointer;
   }
 
-  .hit-snip {
-    margin: 3px 0 0;
-    font-size: 0.78rem;
-    color: var(--ink-muted);
-  }
+  .woodblock-btn:hover { background: var(--vermilion); color: #fbf2e3; }
 
-  .theme-stack {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-  }
-
-  .theme-swatch {
+  .palette-list { display: flex; flex-direction: column; gap: 9px; }
+  .palette-card {
     display: flex;
     align-items: center;
     gap: 12px;
-    padding: 9px 11px;
+    padding: 8px 10px;
     border: 1px solid var(--paper-rule);
-    background: transparent;
+    background: rgba(255, 252, 244, 0.32);
     color: var(--ink-primary);
     text-align: left;
     cursor: pointer;
   }
-
-  .theme-swatch.selected {
-    border-color: var(--vermilion);
-    box-shadow: inset 0 0 0 1px var(--vermilion);
-  }
-
-  .swatch-tile {
-    width: 42px;
-    height: 42px;
+  .palette-card.selected { border-color: var(--vermilion); box-shadow: inset 0 0 0 1px var(--vermilion); }
+  .palette-chip {
+    width: 44px;
+    height: 44px;
     border: 1.5px solid;
     display: grid;
     place-items: center;
     font-weight: 700;
+    font-size: 0.82rem;
     flex-shrink: 0;
   }
+  .palette-copy { display: flex; flex-direction: column; gap: 2px; }
+  .palette-copy small { font-size: 0.72rem; color: var(--ink-muted); }
 
-  .swatch-copy {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-  }
-
-  .swatch-copy small {
-    font-size: 0.72rem;
-    color: var(--ink-muted);
-  }
-
-  .scene-selector-grid {
+  .scene-picker {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
+    gap: 7px;
   }
-
-  .scene-btn {
+  .scene-opt {
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 7px 10px;
+    gap: 7px;
+    padding: 6px 9px;
     border: 1px solid var(--paper-rule);
-    background: transparent;
+    background: rgba(255, 252, 244, 0.32);
     color: var(--ink-primary);
     font-family: var(--font-serif);
-    font-size: 0.8rem;
+    font-size: 0.78rem;
     cursor: pointer;
   }
-
-  .scene-btn.selected {
-    border-color: var(--vermilion);
-    color: var(--vermilion);
-  }
+  .scene-opt.selected { border-color: var(--vermilion); color: var(--vermilion); }
 </style>

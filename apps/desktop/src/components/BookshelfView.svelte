@@ -1,6 +1,5 @@
 <script lang="ts">
   import type { Book, BookTheme, CoverFabric, CreateBookRequest } from '../lib/bridge';
-  import { getAsanohaSilkPattern } from '../lib/edoMaterials';
   import { BOOK_THEMES, COVER_FABRICS } from '../lib/themes';
   import HankoSeal from './HankoSeal.svelte';
 
@@ -9,18 +8,9 @@
     activeBookId: string | null;
     onSelectBook: (book: Book, openImmediately: boolean) => void;
     onCreateBook: (req: CreateBookRequest) => Promise<void>;
-    onMinimize: () => void;
-    onClose: () => void;
   }
 
-  let {
-    books,
-    activeBookId,
-    onSelectBook,
-    onCreateBook,
-    onMinimize,
-    onClose,
-  }: Props = $props();
+  let { books, activeBookId, onSelectBook, onCreateBook }: Props = $props();
 
   let creating = $state(false);
   let submitting = $state(false);
@@ -28,7 +18,7 @@
   let subtitle = $state('');
   let seal = $state('心');
   let theme = $state<BookTheme>('washi_ink');
-  let fabric = $state<CoverFabric>('charcoal_silk');
+  let fabric = $state<CoverFabric>('indigo_cloth');
   let errorMsg = $state('');
 
   const sealPresets = ['経', '心', '夢', '静', '道', '詩', '月', '桜'];
@@ -63,33 +53,25 @@
 </script>
 
 <section class="library-shrine" aria-label="SUTRA Wooden Bookshelf">
-  <header class="shrine-header" data-tauri-drag-region>
+  <header class="shrine-header">
     <div class="shrine-title">
       <HankoSeal glyph="書架" size={44} title="Library Seal" filled={true} />
       <div>
         <h1>SUTRA Library</h1>
-        <p>Hand-stitched Edo ink volumes resting on cedar</p>
+        <p>Hand-stitched antique Edo ink volumes resting on cedar</p>
       </div>
     </div>
 
-    <div class="shrine-controls">
-      <button
-        type="button"
-        class="bind-cta"
-        onclick={() => {
-          creating = !creating;
-          errorMsg = '';
-        }}
-      >
-        {creating ? 'Close Bindery' : '+ Bind New Volume'}
-      </button>
-      <button type="button" class="win-glyph" onclick={onMinimize} aria-label="Minimize window">
-        ─
-      </button>
-      <button type="button" class="win-glyph" onclick={onClose} aria-label="Close window">
-        ×
-      </button>
-    </div>
+    <button
+      type="button"
+      class="bind-cta"
+      onclick={() => {
+        creating = !creating;
+        errorMsg = '';
+      }}
+    >
+      {creating ? 'Close Bindery' : '+ Bind New Volume'}
+    </button>
   </header>
 
   {#if creating}
@@ -133,7 +115,7 @@
         </div>
 
         <div class="picker-row">
-          <span class="picker-lbl">Silk Cover</span>
+          <span class="picker-lbl">Cloth Cover</span>
           <div class="chip-wrap">
             {#each fabricList as f (f.id)}
               <button
@@ -191,10 +173,9 @@
             class="shelf-volume"
             style="
               --fb: {COVER_FABRICS[book.cover_fabric].base};
-              --fa: {COVER_FABRICS[book.cover_fabric].accent};
               --fs: {COVER_FABRICS[book.cover_fabric].stitch};
-              --fborder: {COVER_FABRICS[book.cover_fabric].border};
-              --brocade: {getAsanohaSilkPattern(COVER_FABRICS[book.cover_fabric].border)};
+              --ftint: {COVER_FABRICS[book.cover_fabric].tintOverlay};
+              --furl: url('{COVER_FABRICS[book.cover_fabric].textureUrl}');
             "
             onclick={() => onSelectBook(book, false)}
             aria-label={`Select ${book.title}`}
@@ -239,13 +220,7 @@
   .library-shrine {
     width: 100%;
     height: 100%;
-    padding: 20px 28px 24px;
-    background:
-      radial-gradient(ellipse at 50% 10%, rgba(212, 166, 98, 0.12), transparent 56%),
-      linear-gradient(180deg, #211812 0%, #130e0b 100%);
-    border-radius: 12px;
-    border: 1px solid rgba(198, 159, 89, 0.3);
-    box-shadow: 0 32px 72px rgba(0, 0, 0, 0.72);
+    padding: 24px 36px 28px;
     color: #f4ebdc;
     display: flex;
     flex-direction: column;
@@ -258,7 +233,7 @@
     justify-content: space-between;
     align-items: center;
     padding-bottom: 12px;
-    border-bottom: 1px solid rgba(198, 159, 89, 0.22);
+    border-bottom: 1px solid rgba(212, 174, 112, 0.25);
   }
 
   .shrine-title {
@@ -269,163 +244,81 @@
 
   h1 {
     margin: 0;
-    font-size: 1.32rem;
+    font-size: 1.38rem;
     letter-spacing: 0.08em;
     font-weight: 700;
   }
 
   .shrine-title p {
     margin: 2px 0 0;
-    font-size: 0.76rem;
-    color: rgba(244, 235, 220, 0.62);
+    font-size: 0.78rem;
+    color: rgba(244, 235, 220, 0.68);
     font-style: italic;
   }
 
-  .shrine-controls {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-
   .bind-cta {
-    background: transparent;
+    background: rgba(24, 15, 9, 0.72);
     border: 1px solid rgba(208, 168, 102, 0.55);
     color: #f0d7a7;
-    padding: 6px 13px;
+    padding: 7px 14px;
     font-family: var(--font-serif);
-    font-size: 0.8rem;
+    font-size: 0.82rem;
     cursor: pointer;
-    border-radius: 2px;
-    transition: background 0.16s ease;
+    border-radius: 3px;
   }
 
   .bind-cta:hover {
-    background: rgba(181, 50, 42, 0.78);
-    border-color: #d45248;
+    background: rgba(158, 43, 34, 0.82);
     color: #fff;
   }
 
-  .win-glyph {
-    width: 26px;
-    height: 26px;
-    border: 1px solid rgba(244, 235, 220, 0.22);
-    background: rgba(0, 0, 0, 0.25);
-    color: rgba(244, 235, 220, 0.82);
-    cursor: pointer;
-    border-radius: 2px;
-  }
-
-  .win-glyph:hover {
-    background: rgba(181, 50, 42, 0.8);
-  }
-
   .bindery-bench {
-    background: rgba(245, 237, 224, 0.05);
-    border: 1px solid rgba(198, 159, 89, 0.28);
+    background: rgba(22, 14, 9, 0.86);
+    border: 1px solid rgba(198, 159, 89, 0.34);
     padding: 14px 16px;
     display: flex;
     flex-direction: column;
     gap: 10px;
   }
 
-  .bench-inputs {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 12px;
-  }
-
-  .field {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    font-size: 0.72rem;
-    color: rgba(244, 235, 220, 0.76);
-  }
-
+  .bench-inputs { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .field { display: flex; flex-direction: column; gap: 4px; font-size: 0.72rem; color: rgba(244, 235, 220, 0.76); }
   .field input {
-    background: rgba(10, 7, 5, 0.6);
-    border: 1px solid rgba(198, 159, 89, 0.3);
+    background: rgba(10, 7, 5, 0.65);
+    border: 1px solid rgba(198, 159, 89, 0.32);
     padding: 7px 10px;
     color: #f6efe2;
     font-family: var(--font-serif);
     user-select: text;
   }
 
-  .bench-pickers {
-    display: flex;
-    flex-direction: column;
-    gap: 7px;
-  }
-
-  .picker-row {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    flex-wrap: wrap;
-  }
-
-  .picker-lbl {
-    min-width: 72px;
-    font-size: 0.72rem;
-    color: rgba(244, 235, 220, 0.68);
-  }
-
-  .chip-wrap {
-    display: flex;
-    gap: 6px;
-    flex-wrap: wrap;
-  }
-
+  .bench-pickers { display: flex; flex-direction: column; gap: 7px; }
+  .picker-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .picker-lbl { min-width: 76px; font-size: 0.72rem; color: rgba(244, 235, 220, 0.68); }
+  .chip-wrap { display: flex; gap: 6px; flex-wrap: wrap; }
   .pick-chip {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    background: rgba(0, 0, 0, 0.34);
-    border: 1px solid rgba(244, 235, 220, 0.2);
+    background: rgba(0, 0, 0, 0.36);
+    border: 1px solid rgba(244, 235, 220, 0.22);
     color: #f4ebdc;
     padding: 4px 9px;
     font-size: 0.74rem;
     cursor: pointer;
   }
-
-  .pick-chip.selected {
-    border-color: #d94c42;
-    background: rgba(181, 50, 42, 0.3);
-  }
-
-  .dot {
-    width: 10px;
-    height: 10px;
-    border-radius: 50%;
-    border: 1.5px solid;
-  }
-
-  .bench-error {
-    margin: 0;
-    color: #f3887f;
-    font-size: 0.76rem;
-  }
-
-  .bench-submit {
-    display: flex;
-    justify-content: flex-end;
-  }
-
-  .stitch-btn {
-    background: #c59d58;
-    color: #19130e;
-    border: none;
-    padding: 7px 16px;
-    font-weight: 700;
-    cursor: pointer;
-  }
+  .pick-chip.selected { border-color: #d94c42; background: rgba(158, 43, 34, 0.35); }
+  .dot { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid; }
+  .bench-error { margin: 0; color: #f3887f; font-size: 0.76rem; }
+  .bench-submit { display: flex; justify-content: flex-end; }
+  .stitch-btn { background: #c59d58; color: #19130e; border: none; padding: 7px 16px; font-weight: 700; cursor: pointer; }
 
   .cedar-alcove {
     flex: 1;
     display: flex;
     flex-direction: column;
     justify-content: center;
-    gap: 18px;
+    gap: 20px;
     min-height: 0;
     overflow-y: auto;
   }
@@ -435,74 +328,69 @@
     align-items: center;
     gap: 14px;
     padding: 0 12px;
-    font-size: 0.78rem;
+    font-size: 0.8rem;
     letter-spacing: 0.16em;
-    color: #dfc89c;
+    color: #e4cfa5;
     font-style: italic;
-    opacity: 0.7;
+    opacity: 0.78;
   }
 
   .alcove-epigraph .rule {
     flex: 1;
     height: 1px;
-    background: linear-gradient(90deg, transparent, rgba(198, 159, 89, 0.45), transparent);
+    background: linear-gradient(90deg, transparent, rgba(212, 174, 112, 0.45), transparent);
   }
 
   .volumes-row {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(226px, 1fr));
-    gap: 26px;
+    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+    gap: 28px;
     align-items: end;
     padding: 4px 12px 0;
   }
 
-  .volume-stand {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-  }
+  .volume-stand { display: flex; flex-direction: column; gap: 10px; }
 
   .shelf-volume {
     position: relative;
-    height: 304px;
+    height: 318px;
     width: 100%;
     padding: 0;
     display: grid;
-    grid-template-columns: 38px 1fr;
+    grid-template-columns: 44px 1fr;
     background-color: var(--fb);
     background-image:
-      linear-gradient(110deg, rgba(255, 255, 255, 0.07), transparent 36%, rgba(0, 0, 0, 0.34)),
-      var(--brocade),
-      linear-gradient(155deg, var(--fb), var(--fa));
-    border: 1px solid var(--fborder);
+      linear-gradient(110deg, rgba(255, 245, 225, 0.1), transparent 36%, rgba(0, 0, 0, 0.34)),
+      linear-gradient(0deg, var(--ftint), var(--ftint)),
+      var(--furl);
+    background-size: 100% 100%, 100% 100%, cover;
+    border: 1px solid rgba(242, 226, 196, 0.25);
     border-radius: 4px 9px 9px 4px;
     box-shadow:
-      0 20px 34px rgba(0, 0, 0, 0.62),
-      6px 6px 0 -1px #e4d6be,
-      10px 9px 0 -2px #bfa988;
+      0 22px 38px rgba(0, 0, 0, 0.65),
+      6px 6px 0 -1px #e4d4b6,
+      10px 9px 0 -2px #bba57f;
     color: #f5ede0;
     cursor: pointer;
     text-align: left;
-    transition: transform 0.24s cubic-bezier(0.22, 0.84, 0.28, 1), box-shadow 0.24s ease;
+    transition: transform 0.24s cubic-bezier(0.22, 0.84, 0.28, 1);
     overflow: hidden;
   }
 
   .volume-stand.active .shelf-volume {
     box-shadow:
-      0 22px 38px rgba(0, 0, 0, 0.68),
+      0 24px 42px rgba(0, 0, 0, 0.7),
       0 0 0 1.5px #d4af6a,
-      6px 6px 0 -1px #e4d6be,
-      10px 9px 0 -2px #bfa988;
+      6px 6px 0 -1px #e4d4b6,
+      10px 9px 0 -2px #bba57f;
   }
 
-  .shelf-volume:hover {
-    transform: translateY(-7px);
-  }
+  .shelf-volume:hover { transform: translateY(-7px); }
 
   .vol-binding {
     position: relative;
     background: rgba(0, 0, 0, 0.36);
-    border-right: 1px solid var(--fborder);
+    border-right: 1px solid rgba(242, 226, 196, 0.22);
     display: flex;
     flex-direction: column;
     justify-content: space-evenly;
@@ -514,37 +402,30 @@
     position: absolute;
     top: 16px;
     bottom: 16px;
-    left: 22px;
-    width: 2.5px;
+    left: 26px;
+    width: 3px;
     background: var(--fs);
-    opacity: 0.72;
+    opacity: 0.85;
   }
 
   .vol-binding i {
     display: block;
-    width: 24px;
-    height: 2.5px;
+    width: 28px;
+    height: 3px;
     background: var(--fs);
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.7);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.72);
   }
 
-  .vol-face {
-    padding: 16px;
-    display: flex;
-    flex-direction: column;
-    justify-content: space-between;
-  }
-
-  .vol-top {
-    display: flex;
-    justify-content: flex-end;
-  }
+  .vol-face { padding: 16px; display: flex; flex-direction: column; justify-content: space-between; }
+  .vol-top { display: flex; justify-content: flex-end; }
 
   .vol-daisen {
     padding: 4px;
-    background: linear-gradient(155deg, #f8f1e4, #e7d6b9);
-    border: 1px solid #cbb690;
-    box-shadow: 0 8px 18px rgba(0, 0, 0, 0.36);
+    background-color: #ebe0c9;
+    background-image: url('/assets/materials/washi_kozo.jpg');
+    background-size: cover;
+    border: 1px solid #c2aa80;
+    box-shadow: 0 8px 18px rgba(0, 0, 0, 0.42);
   }
 
   .vol-daisen-inner {
@@ -552,66 +433,39 @@
     flex-direction: column;
     gap: 4px;
     padding: 10px 11px;
-    border: 1px solid #2b221a;
-    color: #1c1713;
+    border: 1px solid #2b2016;
+    color: #1f1812;
   }
 
-  .vol-daisen-inner strong {
-    font-size: 0.96rem;
-    line-height: 1.24;
-  }
-
-  .vol-daisen-inner small {
-    font-size: 0.72rem;
-    color: #5e4f40;
-    font-style: italic;
-  }
-
+  .vol-daisen-inner strong { font-size: 0.96rem; line-height: 1.24; }
+  .vol-daisen-inner small { font-size: 0.72rem; color: #5b4b3b; font-style: italic; }
   .vol-paper-tag {
     font-family: var(--font-mono);
     font-size: 0.64rem;
-    color: rgba(245, 237, 224, 0.68);
+    color: rgba(248, 238, 220, 0.85);
+    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
   }
 
-  .stand-links {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-  }
-
-  .link-quiet {
-    background: none;
-    border: none;
-    color: rgba(244, 235, 220, 0.65);
-    font-size: 0.74rem;
-    cursor: pointer;
-    padding: 2px 4px;
-  }
-
-  .link-quiet:hover {
-    color: #f4ebdc;
-  }
-
+  .stand-links { display: flex; justify-content: space-between; align-items: center; }
+  .link-quiet { background: none; border: none; color: rgba(244, 235, 220, 0.72); font-size: 0.74rem; cursor: pointer; }
+  .link-quiet:hover { color: #fff; }
   .link-open {
-    background: rgba(197, 157, 88, 0.14);
-    border: 1px solid rgba(197, 157, 88, 0.42);
+    background: rgba(24, 15, 9, 0.72);
+    border: 1px solid rgba(197, 157, 88, 0.48);
     color: #eed4a0;
-    padding: 4px 10px;
+    padding: 4px 11px;
     font-size: 0.74rem;
     cursor: pointer;
   }
-
-  .link-open:hover {
-    background: rgba(197, 157, 88, 0.28);
-  }
+  .link-open:hover { background: rgba(158, 43, 34, 0.78); color: #fff; }
 
   .cedar-shelf-plank {
     height: 22px;
-    margin-top: 6px;
+    margin-top: 4px;
     border-radius: 3px;
-    background: linear-gradient(180deg, #684429 0%, #462b18 45%, #2b180c 100%);
+    background: linear-gradient(180deg, #5e3c23 0%, #3d2413 48%, #221309 100%);
     box-shadow:
       0 14px 28px rgba(0, 0, 0, 0.68),
-      inset 0 1px 0 rgba(255, 224, 182, 0.26);
+      inset 0 1px 0 rgba(255, 224, 182, 0.24);
   }
 </style>
