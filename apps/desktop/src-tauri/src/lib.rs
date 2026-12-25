@@ -400,30 +400,9 @@ fn render_burn_ritual(width: usize, height: usize, progress: f32, seed: u64) -> 
 
 #[tauri::command]
 #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
-fn set_book_window_mode(window: tauri::WebviewWindow, mode: WindowMode) {
-    let (target_w, target_h) = match mode {
-        WindowMode::Closed => (560.0_f64, 700.0_f64),
-        WindowMode::Open => (1160.0_f64, 770.0_f64),
-        WindowMode::Shelf => (1040.0_f64, 680.0_f64),
-    };
-
-    let scale = window.scale_factor().unwrap_or(1.0);
-    let old_pos = window.outer_position().ok();
-    let old_size = window.outer_size().ok();
-
-    let _ = window.set_size(tauri::LogicalSize::new(target_w, target_h));
-
-    if let (Some(pos), Some(size)) = (old_pos, old_size) {
-        let new_phys_w = (target_w * scale).round() as i32;
-        let new_phys_h = (target_h * scale).round() as i32;
-        let center_x = pos.x + (size.width as i32) / 2;
-        let center_y = pos.y + (size.height as i32) / 2;
-        let next_x = (center_x - new_phys_w / 2).max(16);
-        let next_y = (center_y - new_phys_h / 2).max(16);
-        let _ = window.set_position(tauri::PhysicalPosition::new(next_x, next_y));
-    } else {
-        let _ = window.center();
-    }
+fn set_book_window_mode(_window: tauri::WebviewWindow, _mode: WindowMode) {
+    // Unified 3D stage stays at a steady generous frameless window size so
+    // Shelf -> Pull-Out -> Cover Unfold -> Open Spread transitions glide without OS window flicker.
 }
 
 #[tauri::command]
