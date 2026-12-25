@@ -21,7 +21,7 @@ body,
   height: 100%;
   margin: 0;
   padding: 0;
-  background: #231811;
+  background: transparent;
   color: var(--sumi-ink);
   font-family: var(--font-serif);
   overflow: hidden;

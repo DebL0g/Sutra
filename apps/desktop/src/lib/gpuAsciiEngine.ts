@@ -402,6 +402,7 @@ function loadSceneImage(url: string): HTMLImageElement | null {
 }
 
 export interface GpuAsciiRenderer {
+  resize: (cssWidth: number, cssHeight: number) => void;
   render: (
     scene: SumiSceneKind,
     palette: ThemePalette,
@@ -532,7 +533,17 @@ export function createGpuAsciiRenderer(canvas: HTMLCanvasElement): GpuAsciiRende
     return { tex: fallbackPlateTex, ready: false };
   }
 
+  let cachedCssW = 480;
+  let cachedCssH = 240;
+
   return {
+    resize(cssWidth, cssHeight) {
+      if (cssWidth > 16 && cssHeight > 16) {
+        cachedCssW = cssWidth;
+        cachedCssH = cssHeight;
+      }
+    },
+
     render(
       scene,
       palette,
@@ -541,10 +552,9 @@ export function createGpuAsciiRenderer(canvas: HTMLCanvasElement): GpuAsciiRende
       mode = 'braille',
       densityScale = 1.0,
     ) {
-      const dpr = typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1;
-      const rect = canvas.getBoundingClientRect();
-      const cssW = rect.width > 16 ? rect.width : 480;
-      const cssH = rect.height > 16 ? rect.height : 240;
+      const dpr = typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 1.5) : 1;
+      const cssW = cachedCssW;
+      const cssH = cachedCssH;
       const pw = Math.max(2, Math.round(cssW * dpr));
       const ph = Math.max(2, Math.round(cssH * dpr));
 

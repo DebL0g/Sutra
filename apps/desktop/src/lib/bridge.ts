@@ -709,6 +709,11 @@ export async function setBookWindowMode(mode: WindowMode): Promise<void> {
   await invoke('set_book_window_mode', { mode });
 }
 
+export async function startDragWindow(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke('start_drag_window');
+}
+
 export async function minimizeWindow(): Promise<void> {
   if (!isTauriRuntime()) return;
   const { getCurrentWindow } = await import('@tauri-apps/api/window');

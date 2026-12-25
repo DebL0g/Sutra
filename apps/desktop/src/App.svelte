@@ -9,6 +9,7 @@
     createBook,
     createSpreadEntry,
     deleteAttachment,
+    isTauriRuntime,
     listBooks,
     listEntriesForBook,
     saveSpreadEntry,
@@ -202,9 +203,10 @@
     const updated = await updateBookTheme(activeBook.id, theme);
     books = books.map((b) => (b.id === updated.id ? updated : b));
   }
+  const isDesktopFrameless = isTauriRuntime();
 </script>
 
-<main class="sutra-root" data-mode={mode}>
+<main class={['sutra-root', !isDesktopFrameless && 'browser-preview']} data-mode={mode}>
   {#if mode === 'shelf'}
     <BookshelfView
       {books}
@@ -259,13 +261,13 @@
   .sutra-root {
     width: 100%;
     height: 100%;
-    background-color: #21160e;
-    background-image:
-      radial-gradient(ellipse at 50% 35%, rgba(255, 224, 175, 0.08) 0%, rgba(16, 9, 4, 0.62) 85%),
-      url('/assets/materials/cedar_desk.jpg');
-    background-size: 100% 100%, cover;
-    background-position: center;
+    background: transparent;
     overflow: hidden;
+  }
+
+  /* In browser preview / Playwright E2E only, provide a clean pale museum Surimono paper backdrop */
+  .sutra-root.browser-preview {
+    background: radial-gradient(ellipse at 50% 42%, #faf6ee 0%, #ede6d8 100%);
   }
 
   .boot-fallback {
