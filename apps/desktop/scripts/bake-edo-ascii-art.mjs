@@ -32,18 +32,24 @@ function findBrowser() {
   throw new Error('Could not locate Chrome or Edge executable');
 }
 
-// 10 Curated Real Edo Japan Artworks (Met Open Access CC0 + User Pinterest Edo Collection)
+// 15 Curated Edo Japan & Ink Artworks (Met Open Access CC0 + User Pinterest + User pfp Collection)
 const ART_SPECS = [
   { id: 'great_wave', insetX: 0.04, insetY: 0.04, focusY: 0.48 },
-  { id: 'red_fuji', insetX: 0.06, insetY: 0.06, focusY: 0.45 },
-  { id: 'storm_fuji', insetX: 0.05, insetY: 0.06, focusY: 0.50 },
-  { id: 'shin_ohashi_rain', insetX: 0.09, insetY: 0.06, focusY: 0.62 },
-  { id: 'asakusa_cat', insetX: 0.08, insetY: 0.05, focusY: 0.56 },
   { id: 'crimson_cat', insetX: 0.02, insetY: 0.16, focusY: 0.48 },
+  { id: 'red_fuji', insetX: 0.06, insetY: 0.06, focusY: 0.45 },
+  { id: 'asakusa_cat', insetX: 0.08, insetY: 0.05, focusY: 0.56 },
+  { id: 'shin_ohashi_rain', insetX: 0.09, insetY: 0.06, focusY: 0.62 },
   { id: 'rainy_shiba', insetX: 0.02, insetY: 0.06, focusY: 0.42 },
+  { id: 'storm_fuji', insetX: 0.05, insetY: 0.06, focusY: 0.50 },
   { id: 'tea_spirit', insetX: 0.08, insetY: 0.08, focusY: 0.36 },
   { id: 'cherry_bullfinch', insetX: 0.05, insetY: 0.05, focusY: 0.52 },
   { id: 'snowy_gorge', insetX: 0.05, insetY: 0.06, focusY: 0.46 },
+  // 5 New Curated Additions from D:\Pictures\pfp
+  { id: 'kojiro_edo', insetX: 0.02, insetY: 0.02, focusY: 0.38 },
+  { id: 'spider_lily', insetX: 0.03, insetY: 0.04, focusY: 0.36 },
+  { id: 'onmyoji_masks', insetX: 0.02, insetY: 0.04, focusY: 0.42 },
+  { id: 'foxfire_spirit', insetX: 0.02, insetY: 0.04, focusX: 0.24, focusY: 0.40 },
+  { id: 'floral_veil', insetX: 0.02, insetY: 0.02, focusY: 0.42 },
 ];
 
 fs.mkdirSync(OUT_DIR, { recursive: true });
@@ -68,7 +74,7 @@ function enhanceRgb(r, g, b, lumNorm) {
   return "rgb(" + nr + "," + ng + "," + nb + ")";
 }
 
-window.bakeShioriAscii = async function(dataUrl, targetW, targetH, cellH, edgeThreshold, insetX, insetY, focusY) {
+window.bakeShioriAscii = async function(dataUrl, targetW, targetH, cellH, edgeThreshold, insetX, insetY, focusX, focusY) {
   const img = await new Promise((resolve, reject) => {
     const el = new Image();
     el.onload = () => resolve(el);
@@ -82,13 +88,13 @@ window.bakeShioriAscii = async function(dataUrl, targetW, targetH, cellH, edgeTh
   const baseW = Math.max(10, Math.round(img.naturalWidth * (1 - insetX * 2)));
   const baseH = Math.max(10, Math.round(img.naturalHeight * (1 - insetY * 2)));
 
-  // Smart center-cover crop to target aspect ratio
+  // Smart cover crop to target aspect ratio
   const targetRatio = targetW / targetH;
   const srcRatio = baseW / Math.max(1, baseH);
   let sx = baseX, sy = baseY, sw = baseW, sh = baseH;
   if (srcRatio > targetRatio) {
     sw = Math.round(baseH * targetRatio);
-    sx = baseX + Math.round((baseW - sw) * 0.5);
+    sx = baseX + Math.round((baseW - sw) * focusX);
   } else {
     sh = Math.round(baseW / targetRatio);
     sy = baseY + Math.round((baseH - sh) * focusY);
@@ -225,10 +231,11 @@ async function main() {
     const b64 = fs.readFileSync(srcPath).toString('base64');
     const dataUrl = `data:image/jpeg;base64,${b64}`;
 
+    const fx = spec.focusX ?? 0.5;
     // 1. Portrait Cover High-Render ASCII (520 x 620 logical -> 1040 x 1240 HiDPI, dense 6.2px cells!)
     const coverPng = await page.evaluate(
-      ([u, ix, iy, fy]) => window.bakeShioriAscii(u, 520, 620, 6.2, 134, ix, iy, fy),
-      [dataUrl, spec.insetX, spec.insetY, spec.focusY],
+      ([u, ix, iy, fxVal, fy]) => window.bakeShioriAscii(u, 520, 620, 6.2, 134, ix, iy, fxVal, fy),
+      [dataUrl, spec.insetX, spec.insetY, fx, spec.focusY],
     );
     fs.writeFileSync(
       path.join(OUT_DIR, `${spec.id}-cover.png`),
@@ -237,8 +244,8 @@ async function main() {
 
     // 2. Wide Spread Header High-Render ASCII (620 x 280 logical -> 1240 x 560 HiDPI, dense 6.0px cells!)
     const bannerPng = await page.evaluate(
-      ([u, ix, iy, fy]) => window.bakeShioriAscii(u, 620, 280, 6.0, 132, ix, iy, fy),
-      [dataUrl, spec.insetX, spec.insetY, spec.focusY],
+      ([u, ix, iy, fxVal, fy]) => window.bakeShioriAscii(u, 620, 280, 6.0, 132, ix, iy, fxVal, fy),
+      [dataUrl, spec.insetX, spec.insetY, fx, spec.focusY],
     );
     fs.writeFileSync(
       path.join(OUT_DIR, `${spec.id}-banner.png`),
@@ -247,8 +254,8 @@ async function main() {
 
     // 3. Compact Picker Thumb High-Render ASCII (220 x 160)
     const thumbPng = await page.evaluate(
-      ([u, ix, iy, fy]) => window.bakeShioriAscii(u, 220, 160, 5.2, 128, ix, iy, fy),
-      [dataUrl, spec.insetX, spec.insetY, spec.focusY],
+      ([u, ix, iy, fxVal, fy]) => window.bakeShioriAscii(u, 220, 160, 5.2, 128, ix, iy, fxVal, fy),
+      [dataUrl, spec.insetX, spec.insetY, fx, spec.focusY],
     );
     fs.writeFileSync(
       path.join(OUT_DIR, `${spec.id}-thumb.png`),
@@ -263,7 +270,7 @@ async function main() {
   if (fs.existsSync(eisenPath)) {
     const eisenUrl = `data:image/jpeg;base64,${fs.readFileSync(eisenPath).toString('base64')}`;
     const eisenPng = await page.evaluate(
-      ([u]) => window.bakeShioriAscii(u, 420, 420, 6.0, 132, 0.04, 0.04, 0.5),
+      ([u]) => window.bakeShioriAscii(u, 420, 420, 6.0, 132, 0.04, 0.04, 0.5, 0.5),
       [eisenUrl],
     );
     fs.writeFileSync(

@@ -8,7 +8,12 @@ export type EdoArtId =
   | 'storm_fuji'
   | 'tea_spirit'
   | 'cherry_bullfinch'
-  | 'snowy_gorge';
+  | 'snowy_gorge'
+  | 'kojiro_edo'
+  | 'spider_lily'
+  | 'onmyoji_masks'
+  | 'foxfire_spirit'
+  | 'floral_veil';
 
 export interface EdoAsciiArtwork {
   id: EdoArtId;
@@ -144,6 +149,66 @@ export const EDO_ASCII_ARTWORKS: Record<EdoArtId, EdoAsciiArtwork> = {
     bannerAsciiUrl: '/assets/edo-ascii/snowy_gorge-banner.png',
     thumbAsciiUrl: '/assets/edo-ascii/snowy_gorge-thumb.png',
   },
+  kojiro_edo: {
+    id: 'kojiro_edo',
+    title: 'Road to Edo',
+    kanji: '剣道',
+    artist: 'Takehiko Inoue',
+    year: 'Vagabond',
+    sourceNote: 'Curated from user collection (to be credited in README)',
+    accent: '#c9c2b2',
+    coverAsciiUrl: '/assets/edo-ascii/kojiro_edo-cover.png',
+    bannerAsciiUrl: '/assets/edo-ascii/kojiro_edo-banner.png',
+    thumbAsciiUrl: '/assets/edo-ascii/kojiro_edo-thumb.png',
+  },
+  spider_lily: {
+    id: 'spider_lily',
+    title: 'Crimson Spider Lily',
+    kanji: '彼岸花',
+    artist: '@Wwtemx_design',
+    year: 'Poster',
+    sourceNote: 'Curated from user collection (to be credited in README)',
+    accent: '#d64545',
+    coverAsciiUrl: '/assets/edo-ascii/spider_lily-cover.png',
+    bannerAsciiUrl: '/assets/edo-ascii/spider_lily-banner.png',
+    thumbAsciiUrl: '/assets/edo-ascii/spider_lily-thumb.png',
+  },
+  onmyoji_masks: {
+    id: 'onmyoji_masks',
+    title: 'Shrine of Masks',
+    kanji: '仮面',
+    artist: '@末药 · Onmyōji',
+    year: 'Fan Art',
+    sourceNote: 'Curated from user collection (to be credited in README)',
+    accent: '#78a6d8',
+    coverAsciiUrl: '/assets/edo-ascii/onmyoji_masks-cover.png',
+    bannerAsciiUrl: '/assets/edo-ascii/onmyoji_masks-banner.png',
+    thumbAsciiUrl: '/assets/edo-ascii/onmyoji_masks-thumb.png',
+  },
+  foxfire_spirit: {
+    id: 'foxfire_spirit',
+    title: 'Cyan Foxfire Spirit',
+    kanji: '狐火',
+    artist: '@白川柏川 · Onmyōji',
+    year: 'Fan Art',
+    sourceNote: 'Curated from user collection (to be credited in README)',
+    accent: '#6cc8cf',
+    coverAsciiUrl: '/assets/edo-ascii/foxfire_spirit-cover.png',
+    bannerAsciiUrl: '/assets/edo-ascii/foxfire_spirit-banner.png',
+    thumbAsciiUrl: '/assets/edo-ascii/foxfire_spirit-thumb.png',
+  },
+  floral_veil: {
+    id: 'floral_veil',
+    title: 'Blossom Veil',
+    kanji: '花影',
+    artist: 'Curated Ink Collection',
+    year: 'Portrait',
+    sourceNote: 'Curated from user collection (to be credited in README)',
+    accent: '#d6a4b4',
+    coverAsciiUrl: '/assets/edo-ascii/floral_veil-cover.png',
+    bannerAsciiUrl: '/assets/edo-ascii/floral_veil-banner.png',
+    thumbAsciiUrl: '/assets/edo-ascii/floral_veil-thumb.png',
+  },
 };
 
 export const EDO_ASCII_LIST: EdoAsciiArtwork[] = Object.values(EDO_ASCII_ARTWORKS);
@@ -174,7 +239,7 @@ function writeMap(key: string, map: Record<string, EdoArtId>): void {
 export function getBookCoverArt(bookId: string, sortOrder = 0): EdoArtId {
   const saved = readMap(BOOK_COVER_KEY)[bookId];
   if (saved && EDO_ASCII_ARTWORKS[saved]) return saved;
-  const defaults: EdoArtId[] = ['great_wave', 'crimson_cat', 'asakusa_cat', 'red_fuji', 'rainy_shiba'];
+  const defaults: EdoArtId[] = ['great_wave', 'spider_lily', 'onmyoji_masks', 'crimson_cat', 'red_fuji'];
   return defaults[Math.abs(sortOrder) % defaults.length];
 }
 
