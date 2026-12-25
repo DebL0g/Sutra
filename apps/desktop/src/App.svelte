@@ -1,305 +1,323 @@
 <script lang="ts">
-  /**
-   * SUTRA HD-2D — Okami x Eastward x Octopath Semi-3D Floating Edo Journal.
-   * Zero Three.js, zero ASCII, zero lag -> instant 0ms response & locked 60-144fps!
-   */
-  import { onDestroy, onMount } from 'svelte';
+  import { onMount } from 'svelte';
+  import type {
+    Attachment,
+    Book,
+    BookTheme,
+    CoverFabric,
+    SearchHit,
+    SpreadBundle,
+    SpreadEntry,
+    SpreadSide,
+  } from './lib/bridge';
+  import * as bridge from './lib/bridge';
+  import {
+    EDO_ASCII_ARTWORKS,
+    getBookCoverArt,
+    setBookCoverArt,
+    type EdoArtId,
+  } from './lib/edoArtCatalog';
+  import Hd2dAtmosphere from './components/Hd2dAtmosphere.svelte';
   import Semi3DCover from './components/Semi3DCover.svelte';
   import Semi3DOpenBook from './components/Semi3DOpenBook.svelte';
   import Semi3DShelf from './components/Semi3DShelf.svelte';
-  import {
-    addAttachment,
-    burnSpreadEntry,
-    createBook,
-    createSpreadEntry,
-    deleteAttachment,
-    isTauriRuntime,
-    listBooks,
-    listEntriesForBook,
-    saveSpreadEntry,
-    searchEntries,
-    setBookWindowMode,
-    summarizeEmotions,
-    toggleEntryBookmark,
-    updateBookTheme,
-    type AddAttachmentRequest,
-    type Book,
-    type BookTheme,
-    type CreateBookRequest,
-    type SearchHit,
-    type SpreadBundle,
-    type SpreadEntry,
-    type WindowMode,
-  } from './lib/bridge';
-  import { getBookCoverArt, setBookCoverArt, type EdoArtId } from './lib/moods';
 
-  let mode = $state<WindowMode>('closed');
-  let openingCover = $state(false);
+  type StageMode = 'closed' | 'open' | 'shelf';
+
+  let stageMode = $state<StageMode>('closed');
+  let loading = $state(true);
+  let errorBanner = $state<string | null>(null);
   let books = $state<Book[]>([]);
   let activeBookId = $state<string | null>(null);
-  let spreads = $state<SpreadBundle[]>([]);
-  let currentSpreadIndex = $state(0);
-  let saveStatus = $state<'saved' | 'saving' | 'dirty'>('saved');
-  let bootError = $state<string | null>(null);
-  let booted = $state(false);
-  let coverArtTick = $state(0);
-
+  let bundles = $state<SpreadBundle[]>([]);
+  let currentIndex = $state(0);
+  let coverArtOverrides = $state<Record<string, EdoArtId>>({});
+  let saving = $state(false);
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
-  let openTimer: ReturnType<typeof setTimeout> | null = null;
 
-  const isDesktopFrameless = isTauriRuntime();
-  const activeBookIndex = $derived(Math.max(0, books.findIndex((b) => b.id === activeBookId)));
-  const activeBook = $derived(books[activeBookIndex] ?? books[0] ?? null);
-  const activeCoverArtId = $derived.by(() => {
-    void coverArtTick;
-    if (!activeBook) return 'tiger' as EdoArtId;
-    return getBookCoverArt(activeBook.id, activeBookIndex);
+  // Normalized pointer coordinates (-1..1) for Octopath 2.5D parallax across all modes
+  let mouseX = $state(0);
+  let mouseY = $state(0);
+
+  const activeBook = $derived(books.find((b) => b.id === activeBookId) ?? books[0] ?? null);
+  const currentBundle = $derived(bundles[currentIndex] ?? null);
+  const currentEntry = $derived(currentBundle?.entry ?? null);
+  const activeCoverArtId = $derived.by<EdoArtId>(() => {
+    if (!activeBook) return 'great_wave';
+    return coverArtOverrides[activeBook.id] ?? getBookCoverArt(activeBook.id, activeBook.sort_order);
   });
+  const activeAccent = $derived(
+    EDO_ASCII_ARTWORKS[activeCoverArtId]?.accent ?? '#d9a46c',
+  );
 
-  async function loadBookSpreads(bookId: string) {
-    let loaded = await listEntriesForBook(bookId);
-    if (loaded.length === 0) {
-      const created = await createSpreadEntry(bookId);
-      loaded = [created];
-    }
-    spreads = loaded;
-    currentSpreadIndex = Math.max(0, loaded.length - 1);
+  function handlePointerMove(e: PointerEvent): void {
+    const w = Math.max(1, window.innerWidth);
+    const h = Math.max(1, window.innerHeight);
+    mouseX = Math.max(-1, Math.min(1, (e.clientX / w) * 2 - 1));
+    mouseY = Math.max(-1, Math.min(1, (e.clientY / h) * 2 - 1));
   }
 
-  async function bootstrap() {
-    bootError = null;
+  function handlePointerLeave(): void {
+    mouseX = 0;
+    mouseY = 0;
+  }
+
+  async function loadBookSpreads(bookId: string): Promise<void> {
+    let loaded = await bridge.listEntriesForBook(bookId);
+    if (loaded.length === 0) {
+      const today = new Date().toISOString().slice(0, 10);
+      const created = await bridge.createSpreadEntry(bookId, today);
+      loaded = [created];
+    }
+    bundles = loaded;
+    currentIndex = Math.max(0, loaded.length - 1);
+  }
+
+  onMount(async () => {
     try {
-      const loadedBooks = await listBooks();
+      const loadedBooks = await bridge.listBooks();
       books = loadedBooks;
       if (loadedBooks.length > 0) {
         activeBookId = loadedBooks[0].id;
         await loadBookSpreads(loadedBooks[0].id);
       }
+      await bridge.setBookWindowMode('closed');
     } catch (err) {
-      bootError = err instanceof Error ? err.message : String(err);
+      errorBanner = err instanceof Error ? err.message : String(err);
     } finally {
-      booted = true;
+      loading = false;
     }
-  }
-
-  onMount(() => {
-    void bootstrap();
   });
 
-  onDestroy(() => {
-    if (saveTimer !== null) clearTimeout(saveTimer);
-    if (openTimer !== null) clearTimeout(openTimer);
-  });
-
-  function handleOpenBook() {
-    if (openingCover) return;
-    openingCover = true;
-    openTimer = setTimeout(async () => {
-      mode = 'open';
-      openingCover = false;
-      openTimer = null;
-      await setBookWindowMode('open');
-    }, 300);
+  async function switchStageMode(next: StageMode): Promise<void> {
+    stageMode = next;
+    await bridge.setBookWindowMode(next);
   }
 
-  async function handleCloseCover() {
-    mode = 'closed';
-    await setBookWindowMode('closed');
-  }
-
-  async function handleOpenShelf() {
-    mode = 'shelf';
-    await setBookWindowMode('shelf');
-  }
-
-  async function handleSelectBook(book: Book, openImmediately: boolean) {
+  async function handleSelectBook(book: Book, openImmediately = false): Promise<void> {
     activeBookId = book.id;
     await loadBookSpreads(book.id);
-    if (openImmediately) {
-      mode = 'open';
-      await setBookWindowMode('open');
-    } else {
-      mode = 'closed';
-      await setBookWindowMode('closed');
-    }
+    await switchStageMode(openImmediately ? 'open' : 'closed');
   }
 
-  async function handleCreateBook(req: CreateBookRequest, coverArtId: EdoArtId) {
-    const created = await createBook(req);
-    setBookCoverArt(created.id, coverArtId);
-    coverArtTick += 1;
+  async function handleCreateBook(req: {
+    title: string;
+    subtitle: string;
+    theme: BookTheme;
+    cover_fabric: CoverFabric;
+    seal_inscription: string;
+    coverArtId: EdoArtId;
+  }): Promise<void> {
+    const created = await bridge.createBook({
+      title: req.title,
+      subtitle: req.subtitle,
+      theme: req.theme,
+      cover_fabric: req.cover_fabric,
+      seal_inscription: req.seal_inscription,
+    });
+    setBookCoverArt(created.id, req.coverArtId);
+    coverArtOverrides = { ...coverArtOverrides, [created.id]: req.coverArtId };
     books = [...books, created];
     activeBookId = created.id;
     await loadBookSpreads(created.id);
-    mode = 'closed';
-    await setBookWindowMode('closed');
+    await switchStageMode('closed');
   }
 
-  function handleChangeCoverArt(artId: EdoArtId) {
+  function handleChangeCoverArt(artId: EdoArtId): void {
     if (!activeBook) return;
     setBookCoverArt(activeBook.id, artId);
-    coverArtTick += 1;
+    coverArtOverrides = { ...coverArtOverrides, [activeBook.id]: artId };
   }
 
-  function handleUpdateEntry(updated: SpreadEntry) {
-    spreads = spreads.map((bundle) =>
-      bundle.entry.id === updated.id
-        ? {
-            ...bundle,
-            entry: updated,
-            emotion_summary: summarizeEmotions(updated.emotions),
-          }
-        : bundle,
+  function handleUpdateEntry(updated: SpreadEntry): void {
+    const plain = $state.snapshot(updated);
+    bundles = bundles.map((item) =>
+      item.entry.id === plain.id ? { ...item, entry: plain } : item,
     );
-    saveStatus = 'dirty';
-
-    if (saveTimer !== null) clearTimeout(saveTimer);
+    saving = true;
+    if (saveTimer) clearTimeout(saveTimer);
     saveTimer = setTimeout(async () => {
-      saveStatus = 'saving';
       try {
-        const persisted = await saveSpreadEntry(updated);
-        spreads = spreads.map((b) => (b.entry.id === persisted.entry.id ? persisted : b));
-        saveStatus = 'saved';
-      } catch {
-        saveStatus = 'dirty';
+        const saved = await bridge.saveSpreadEntry(plain);
+        bundles = bundles.map((item) => (item.entry.id === saved.entry.id ? saved : item));
+      } catch (err) {
+        errorBanner = err instanceof Error ? err.message : String(err);
+      } finally {
+        saving = false;
       }
-    }, 260);
+    }, 320);
   }
 
-  async function handleNewSpread() {
+  async function handleNewSpread(): Promise<void> {
     if (!activeBook) return;
-    const created = await createSpreadEntry(activeBook.id);
-    spreads = [...spreads, created];
-    currentSpreadIndex = spreads.length - 1;
+    const today = new Date().toISOString().slice(0, 10);
+    const created = await bridge.createSpreadEntry(activeBook.id, today);
+    bundles = [...bundles, created];
+    currentIndex = bundles.length - 1;
   }
 
-  async function handleToggleBookmark(entryId: string, bookmarked: boolean) {
-    await toggleEntryBookmark(entryId, bookmarked);
-    spreads = spreads.map((bundle) =>
-      bundle.entry.id === entryId
-        ? { ...bundle, entry: { ...bundle.entry, is_bookmarked: bookmarked } }
-        : bundle,
+  async function handleChangeTheme(nextTheme: BookTheme): Promise<void> {
+    if (!activeBook) return;
+    const updated = await bridge.updateBookTheme(activeBook.id, nextTheme);
+    books = books.map((b) => (b.id === updated.id ? updated : b));
+  }
+
+  async function handleAddAttachment(req: {
+    kind: Attachment['kind'];
+    side: SpreadSide;
+    title: string;
+    ascii_payload: string | null;
+    blob_ref: string | null;
+    duration_ms: number | null;
+  }): Promise<void> {
+    if (!currentEntry) return;
+    const created = await bridge.addAttachment({
+      entry_id: currentEntry.id,
+      ...req,
+    });
+    bundles = bundles.map((b) =>
+      b.entry.id === currentEntry.id
+        ? { ...b, attachments: [...b.attachments, created] }
+        : b,
     );
   }
 
-  async function handleAddAttachment(req: AddAttachmentRequest) {
-    const created = await addAttachment(req);
-    spreads = spreads.map((bundle) =>
-      bundle.entry.id === created.entry_id
-        ? { ...bundle, attachments: [...bundle.attachments, created] }
-        : bundle,
+  async function handleDeleteAttachment(attachmentId: string): Promise<void> {
+    if (!currentEntry) return;
+    await bridge.deleteAttachment(attachmentId);
+    bundles = bundles.map((b) =>
+      b.entry.id === currentEntry.id
+        ? { ...b, attachments: b.attachments.filter((a) => a.id !== attachmentId) }
+        : b,
     );
   }
 
-  async function handleDeleteAttachment(attachmentId: string) {
-    await deleteAttachment(attachmentId);
-    spreads = spreads.map((bundle) => ({
-      ...bundle,
-      attachments: bundle.attachments.filter((a) => a.id !== attachmentId),
-    }));
+  async function handleToggleBookmark(entryId: string, bookmarked: boolean): Promise<void> {
+    await bridge.toggleEntryBookmark(entryId, bookmarked);
+    bundles = bundles.map((b) =>
+      b.entry.id === entryId ? { ...b, entry: { ...b.entry, is_bookmarked: bookmarked } } : b,
+    );
   }
 
-  async function handleBurnEntry(entryId: string, hardWipe: boolean) {
-    await burnSpreadEntry(entryId, hardWipe);
+  async function handleBurnEntry(entryId: string, hardWipe: boolean): Promise<void> {
+    await bridge.burnSpreadEntry(entryId, hardWipe);
     if (activeBook) {
       await loadBookSpreads(activeBook.id);
     }
   }
 
   async function handleSearch(query: string): Promise<SearchHit[]> {
-    if (!activeBook) return [];
-    return searchEntries(query, activeBook.id);
-  }
-
-  async function handleChangeTheme(theme: BookTheme) {
-    if (!activeBook) return;
-    const updated = await updateBookTheme(activeBook.id, theme);
-    books = books.map((b) => (b.id === updated.id ? updated : b));
+    return bridge.searchEntries(query, activeBook?.id);
   }
 </script>
 
-<!-- Pure Option A Floating Semi-3D Stage (100% transparent in Tauri Desktop!) -->
-<main class={['hd2d-root', !isDesktopFrameless && 'preview-ground']} data-mode={mode}>
-  {#if bootError}
-    <section class="boot-state" role="alert">
-      <h2>Could not open SUTRA</h2>
-      <p>{bootError}</p>
-      <button type="button" onclick={() => void bootstrap()}>Retry</button>
-    </section>
-  {:else if !booted}
-    <section class="boot-state" aria-busy="true">
-      <p>Preparing paper &amp; ink…</p>
-    </section>
-  {:else if mode === 'shelf'}
+<main
+  class="sutra-hd2d-shell"
+  onpointermove={handlePointerMove}
+  onpointerleave={handlePointerLeave}
+>
+  <!-- Living Octopath x Eastward x Okami Sunbeam, Dust Mote & Petal Atmospheric Layer -->
+  <Hd2dAtmosphere mode={stageMode} accent={activeAccent} {mouseX} {mouseY} />
+
+  {#if loading}
+    <div class="boot-card">Opening SUTRA…</div>
+  {:else if stageMode === 'shelf'}
     <Semi3DShelf
       {books}
       {activeBookId}
-      onSelectBook={(b, open) => void handleSelectBook(b, open)}
+      {mouseX}
+      {mouseY}
+      onSelectBook={handleSelectBook}
       onCreateBook={handleCreateBook}
+      onBack={() => void switchStageMode('closed')}
     />
-  {:else if mode === 'open' && activeBook}
-    <Semi3DOpenBook
-      book={activeBook}
-      {spreads}
-      currentIndex={currentSpreadIndex}
-      {saveStatus}
-      onSelectIndex={(idx) => (currentSpreadIndex = idx)}
-      onUpdateEntry={handleUpdateEntry}
-      onNewSpread={() => void handleNewSpread()}
-      onToggleBookmark={(id, mark) => void handleToggleBookmark(id, mark)}
-      onAddAttachment={handleAddAttachment}
-      onDeleteAttachment={handleDeleteAttachment}
-      onBurnEntry={handleBurnEntry}
-      onSearch={handleSearch}
-      onChangeTheme={(theme) => void handleChangeTheme(theme)}
-      onCloseCover={() => void handleCloseCover()}
-      onOpenShelf={() => void handleOpenShelf()}
-    />
-  {:else if activeBook}
+  {:else if activeBook && stageMode === 'closed'}
     <Semi3DCover
       book={activeBook}
-      entryCount={spreads.length}
+      entryCount={bundles.length}
       coverArtId={activeCoverArtId}
-      opening={openingCover}
-      onOpen={handleOpenBook}
-      onOpenShelf={() => void handleOpenShelf()}
+      {mouseX}
+      {mouseY}
+      onOpen={() => void switchStageMode('open')}
+      onOpenShelf={() => void switchStageMode('shelf')}
       onChangeCoverArt={handleChangeCoverArt}
     />
+  {:else if activeBook && stageMode === 'open'}
+    <Semi3DOpenBook
+      book={activeBook}
+      {bundles}
+      {currentIndex}
+      coverArtId={activeCoverArtId}
+      {saving}
+      {mouseX}
+      {mouseY}
+      onSelectIndex={(idx) => (currentIndex = idx)}
+      onNewSpread={handleNewSpread}
+      onUpdateEntry={handleUpdateEntry}
+      onChangeTheme={handleChangeTheme}
+      onAddAttachment={handleAddAttachment}
+      onDeleteAttachment={handleDeleteAttachment}
+      onToggleBookmark={handleToggleBookmark}
+      onBurnEntry={handleBurnEntry}
+      onSearch={handleSearch}
+      onCloseBook={() => void switchStageMode('closed')}
+      onOpenShelf={() => void switchStageMode('shelf')}
+    />
+  {/if}
+
+  {#if errorBanner}
+    <div class="error-toast" role="alert">
+      <span>{errorBanner}</span>
+      <button type="button" onclick={() => (errorBanner = null)}>×</button>
+    </div>
   {/if}
 </main>
 
 <style>
-  .hd2d-root {
-    width: 100%;
-    height: 100%;
-    background: transparent;
+  .sutra-hd2d-shell {
+    position: relative;
+    width: 100vw;
+    height: 100vh;
     overflow: hidden;
+    background: transparent;
   }
 
-  /* Browser preview only: soft quiet warm-stone backdrop so the floating book stands alone */
-  .hd2d-root.preview-ground {
-    background: radial-gradient(ellipse at 50% 48%, #ede7dc 0%, #dcd3c2 64%, #cbc0ac 100%);
+  .boot-card {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    padding: 12px 20px;
+    background: #f5ebd8;
+    border: 2px solid #17120e;
+    font-family: var(--font-brush);
+    font-size: 1rem;
+    color: #1d1510;
+    box-shadow: 4px 4px 0 rgba(16, 10, 6, 0.36);
   }
 
-  .boot-state {
-    width: 100%;
-    height: 100%;
+  .error-toast {
+    position: fixed;
+    left: 50%;
+    bottom: 16px;
+    transform: translateX(-50%);
+    z-index: 90;
+    background: #a83226;
+    color: #fff;
+    border: 2px solid #17120e;
+    padding: 6px 12px;
     display: flex;
-    flex-direction: column;
     align-items: center;
-    justify-content: center;
     gap: 10px;
-    font-family: var(--font-brush);
-    color: #2b1f16;
+    font-size: 0.78rem;
+    box-shadow: 4px 4px 0 rgba(14, 8, 5, 0.45);
   }
 
-  .boot-state button {
-    background: #2b1f16;
-    color: #f6ebd6;
+  .error-toast button {
+    background: none;
     border: none;
-    border-radius: 4px;
-    padding: 6px 16px;
-    font-family: var(--font-brush);
+    color: #fff;
     cursor: pointer;
+    font-size: 1rem;
   }
 </style>

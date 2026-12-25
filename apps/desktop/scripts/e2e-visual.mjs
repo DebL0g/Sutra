@@ -80,63 +80,80 @@ async function main() {
 
     await page.goto(url, { waitUntil: 'networkidle' });
 
-    // 1. Floating Semi-3D Edo Book Cover — Okami x Eastward Bamboo Tiger!
-    await page.waitForSelector('h1:has-text("Daily Chronicle")');
-    await page.waitForTimeout(300);
-    await page.screenshot({ path: path.join(OUT_DIR, '01-hd2d-cover-tiger.png') });
-    console.log('✓ Captured 01-hd2d-cover-tiger.png');
+    // Give the dark twilight backdrop in headless preview so floating transparent book + golden sunbeams read richly!
+    await page.addStyleTag({
+      content:
+        'body { background: radial-gradient(ellipse at 50% 35%, #2b2421 0%, #191417 58%, #110e12 100%) !important; }',
+    });
 
-    // 2. Cover Art Picker Popover -> Previewing all 10 Edo Animals & Nature, picking Snow Leopard
+    // 1. Floating Semi-3D Book Cover — Hokusai Great Wave High-Render ASCII + Octopath Parallax!
+    await page.waitForSelector('h1:has-text("Daily Chronicle")');
+    await page.mouse.move(780, 290);
+    await page.waitForTimeout(350);
+    await page.screenshot({ path: path.join(OUT_DIR, '01-hd2d-cover-great-wave.png') });
+    console.log('✓ Captured 01-hd2d-cover-great-wave.png');
+
+    // 2. 10-Masterpiece High-Render Edo ASCII Cover Picker -> Pick Cat in Crimson Silk
     await page.click('button[aria-label="Choose Cover Art"]');
     await page.waitForSelector('[aria-label="Choose Edo Cover Art"]');
-    await page.waitForTimeout(200);
-    await page.screenshot({ path: path.join(OUT_DIR, '02-hd2d-cover-art-picker.png') });
-    console.log('✓ Captured 02-hd2d-cover-art-picker.png');
+    await page.waitForTimeout(240);
+    await page.screenshot({ path: path.join(OUT_DIR, '02-hd2d-cover-ascii-picker.png') });
+    console.log('✓ Captured 02-hd2d-cover-ascii-picker.png');
 
-    await page.click('[aria-label="Choose Edo Cover Art"] button:has-text("Snow Leopard")');
-    await page.waitForTimeout(200);
+    await page.click('[aria-label="Choose Edo Cover Art"] button:has-text("Cat in Crimson Silk")');
+    await page.waitForTimeout(260);
+    await page.screenshot({ path: path.join(OUT_DIR, '02b-hd2d-cover-crimson-cat.png') });
+    console.log('✓ Captured 02b-hd2d-cover-crimson-cat.png');
 
-    // 3. Unclasp -> Clean Open Semi-3D Book with 1-Click Everyday Mood Bar & Blended Art!
-    await page.click('button[aria-label="Unclasp & Open"]');
+    // 3. Unclasp -> Open Semi-3D Spread with High-Render Edo ASCII Banner & Eastward Kanji Mood Bar
+    await page.click('button[aria-label="Unclasp and open book"]');
     await page.waitForSelector('[aria-label="Left Page: The Day"]', { timeout: 2500 });
-    await page.waitForTimeout(300);
-    await page.screenshot({ path: path.join(OUT_DIR, '03-hd2d-open-spread-moods.png') });
-    console.log('✓ Captured 03-hd2d-open-spread-moods.png');
+    await page.waitForTimeout(320);
+    await page.screenshot({ path: path.join(OUT_DIR, '03-hd2d-open-spread-ascii.png') });
+    console.log('✓ Captured 03-hd2d-open-spread-ascii.png');
 
-    // 4. Pick "Good" (Happy Shiba Dog) + Add a real Photo Memory -> Washi-Taped Polaroid + toggle Woodblock Dither!
-    await page.click('button[role="radio"]:has-text("Good")');
+    // 4. Pick "Great" (Red Fuji) + Upload a real photo -> Live Shiori High-Render Colored ASCII right on the page!
+    await page.click('button[role="radio"]:has-text("Great")');
     await page.click('button.ctx-chip:has-text("#cozy")');
-    const samplePhoto = path.join(DESKTOP_DIR, 'public', 'assets', 'scenes', 'edo_bonsai.jpg');
-    await page.setInputFiles('input.hidden-file-input', samplePhoto);
-    await page.waitForSelector('.photo-mem canvas', { timeout: 2500 });
-    await page.waitForTimeout(350);
-    await page.screenshot({ path: path.join(OUT_DIR, '04-hd2d-photo-polaroid-shiba.png') });
-    console.log('✓ Captured 04-hd2d-photo-polaroid-shiba.png');
+    const samplePhoto = path.join(DESKTOP_DIR, '.art-sources', 'crimson_cat.jpg');
+    const fallbackPhoto = path.join(DESKTOP_DIR, 'public', 'assets', 'edo-ascii', 'great_wave-cover.png');
+    await page.setInputFiles('input.hidden-file-input', fs.existsSync(samplePhoto) ? samplePhoto : fallbackPhoto);
+    await page.waitForSelector('.photo-memory-card canvas', { timeout: 2500 });
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: path.join(OUT_DIR, '04-hd2d-photo-high-render-ascii.png') });
+    console.log('✓ Captured 04-hd2d-photo-high-render-ascii.png');
 
-    // Toggle the taped photo to 5-color Okami x Eastward Woodblock Dither & switch paper to Andon Oil-Lamp!
-    await page.hover('.photo-mem');
-    await page.click('.photo-mem button:has-text("Polaroid")');
+    // 5. Switch Photo to Washi Polaroid, pick "Calm" (Window Cat at Asakusa) & switch paper to Andon Oil-Lamp!
+    await page.hover('.photo-memory-card');
+    await page.click('.photo-memory-card button:has-text("ASCII")');
     await page.click('button[role="radio"]:has-text("Calm")');
     await page.click('button[aria-label="Paper and folio options"]');
     await page.click('button.paper-opt:has-text("Andon Oil-Lamp")');
     await page.click('button[aria-label="Close Options"]');
-    await page.waitForTimeout(350);
-    await page.screenshot({ path: path.join(OUT_DIR, '05-hd2d-woodblock-photo-cat-andon.png') });
-    console.log('✓ Captured 05-hd2d-woodblock-photo-cat-andon.png');
+    await page.waitForTimeout(380);
+    await page.screenshot({ path: path.join(OUT_DIR, '05-hd2d-photo-polaroid-andon.png') });
+    console.log('✓ Captured 05-hd2d-photo-polaroid-andon.png');
 
-    // 6. Spine-Out Semi-3D Cedar Library Shelf with Potted Bonsai & Curled Sleeping Cat!
-    await page.click('button[aria-label="Library Shelf"]');
+    // 6. Octopath x Eastward 3-Plane 2.5D Diorama Library Shelf with Shoji Window, Eisen ASCII Plaque & Andon Lantern!
+    await page.click('button[aria-label="Open Library Shelf"]');
     await page.waitForSelector('h1:has-text("SUTRA Library")');
-    await page.hover('button[aria-label="Inspect Andon Evening Scroll"]');
-    await page.waitForTimeout(300);
-    await page.screenshot({ path: path.join(OUT_DIR, '06-hd2d-spine-shelf-bonsai-cat.png') });
-    console.log('✓ Captured 06-hd2d-spine-shelf-bonsai-cat.png');
+    await page.hover('button[aria-label="Select Andon Evening Scroll"]');
+    await page.mouse.move(620, 380);
+    await page.waitForTimeout(350);
+    await page.screenshot({ path: path.join(OUT_DIR, '06-hd2d-octopath-shelf-diorama.png') });
+    console.log('✓ Captured 06-hd2d-octopath-shelf-diorama.png');
+
+    const toastCount = await page.locator('.error-toast').count();
+    if (toastCount > 0) {
+      const msg = await page.locator('.error-toast').first().textContent();
+      throw new Error(`Unexpected error toast rendered in UI: ${msg}`);
+    }
 
     if (errors.length > 0) {
       throw new Error(`Console/page errors detected:\n${errors.join('\n')}`);
     }
 
-    console.log('ALL SUTRA HD-2D SEMI-3D PLAYWRIGHT E2E & VISUAL ASSERTIONS PASSED.');
+    console.log('ALL SUTRA HD-2D OKAMI x EASTWARD x OCTOPATH PLAYWRIGHT E2E ASSERTIONS PASSED.');
   } finally {
     if (browser) await browser.close();
     previewProc.kill();

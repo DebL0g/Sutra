@@ -1,84 +1,84 @@
 <script lang="ts">
-  /**
-   * SUTRA HD-2D Semi-3D Open Book Spread — Zero Lag, Zero ASCII, Zero Clunky Stamps/Workshop!
-   *
-   * - Authentic 2.5D depth: stepped multi-leaf paper stacks, subtle cloth/bronze board rim, shaded central gutter
-   * - Snappy 260ms 2.5D curved-shadow page-turn animation (Arrow keys or Prev/Next buttons)
-   * - Left Page: Blended Okami x Eastward woodblock illustration (click to pick any animal/wave!), title, ruled day prose, taped photo memories
-   * - Right Page: 1-Click Everyday Mood Bar (Great / Good / Calm / Okay-ish / Tired / Not Good / Rough) with Edo animal icons,
-   *               optional quick context chips, honest reflection, taped photos, and quiet 3-button bottom bar (+ Photo, Note Slip, ...)
-   */
-  import {
-    closeWindow,
-    minimizeWindow,
-    startDragWindow,
-    type AddAttachmentRequest,
-    type Attachment,
-    type Book,
-    type BookTheme,
-    type SearchHit,
-    type SpreadBundle,
-    type SpreadEntry,
-    type SpreadSide,
+  import type {
+    Attachment,
+    Book,
+    BookTheme,
+    SearchHit,
+    SpreadBundle,
+    SpreadEntry,
+    SpreadSide,
   } from '../lib/bridge';
+  import { closeWindow, minimizeWindow, startDragWindow } from '../lib/bridge';
+  import { BOOK_THEMES, COVER_FABRICS } from '../lib/themes';
+  import {
+    EDO_ASCII_ARTWORKS,
+    EDO_ASCII_LIST,
+    getEntryArt,
+    setEntryArt,
+    type EdoArtId,
+  } from '../lib/edoArtCatalog';
+  import {
+    EVERYDAY_MOODS,
+    QUICK_CONTEXT_TAGS,
+    moodFromEmotions,
+    type EverydayMood,
+  } from '../lib/moods';
+  import { fileToCompactDataUrl, type PhotoRenderStyle } from '../lib/photoMemories';
   import {
     isSoundEnabled,
     playHankoStampSound,
     playPaperTurnSound,
     setSoundEnabled,
   } from '../lib/edoAudio';
-  import {
-    EDO_ARTWORK_LIST,
-    EDO_ARTWORKS,
-    EVERYDAY_MOODS,
-    getEntryCustomArt,
-    moodFromEmotions,
-    QUICK_CONTEXT_TAGS,
-    setEntryCustomArt,
-    type EdoArtId,
-    type EverydayMoodSpec,
-  } from '../lib/moods';
-  import {
-    fileToCompactDataUrl,
-    type PhotoMemoryStyle,
-  } from '../lib/photoMemories';
-  import { BOOK_THEMES, COVER_FABRICS, themeCssVars } from '../lib/themes';
   import PhotoMemoryCard from './PhotoMemoryCard.svelte';
   import RibbonIndexPopup from './RibbonIndexPopup.svelte';
 
   interface Props {
     book: Book;
-    spreads: SpreadBundle[];
+    bundles: SpreadBundle[];
     currentIndex: number;
-    saveStatus: 'saved' | 'saving' | 'dirty';
+    coverArtId: EdoArtId;
+    saving: boolean;
+    mouseX?: number;
+    mouseY?: number;
     onSelectIndex: (index: number) => void;
+    onNewSpread: () => Promise<void>;
     onUpdateEntry: (entry: SpreadEntry) => void;
-    onNewSpread: () => void;
-    onToggleBookmark: (entryId: string, bookmarked: boolean) => void;
-    onAddAttachment: (req: AddAttachmentRequest) => Promise<void>;
-    onDeleteAttachment: (attachmentId: string) => Promise<void>;
+    onChangeTheme: (theme: BookTheme) => void;
+    onAddAttachment: (req: {
+      kind: Attachment['kind'];
+      side: SpreadSide;
+      title: string;
+      ascii_payload: string | null;
+      blob_ref: string | null;
+      duration_ms: number | null;
+    }) => Promise<void>;
+    onDeleteAttachment: (id: string) => Promise<void>;
+    onToggleBookmark: (entryId: string, bookmarked: boolean) => Promise<void>;
     onBurnEntry: (entryId: string, hardWipe: boolean) => Promise<void>;
     onSearch: (query: string) => Promise<SearchHit[]>;
-    onChangeTheme: (theme: BookTheme) => void;
-    onCloseCover: () => void;
+    onCloseBook: () => void;
     onOpenShelf: () => void;
   }
 
   let {
     book,
-    spreads,
+    bundles,
     currentIndex,
-    saveStatus,
+    coverArtId,
+    saving,
+    mouseX = 0,
+    mouseY = 0,
     onSelectIndex,
-    onUpdateEntry,
     onNewSpread,
-    onToggleBookmark,
+    onUpdateEntry,
+    onChangeTheme,
     onAddAttachment,
     onDeleteAttachment,
+    onToggleBookmark,
     onBurnEntry,
     onSearch,
-    onChangeTheme,
-    onCloseCover,
+    onCloseBook,
     onOpenShelf,
   }: Props = $props();
 
@@ -86,160 +86,162 @@
   let artPickerOpen = $state(false);
   let notePopoverOpen = $state(false);
   let moreMenuOpen = $state(false);
-  let flapOpen = $state(false);
-  let soundOn = $state(isSoundEnabled());
-  let dragOverSide = $state<SpreadSide | null>(null);
+  let lightboxAttachment = $state<Attachment | null>(null);
+  let muted = $state(!isSoundEnabled());
   let flippingDir = $state<'next' | 'prev' | null>(null);
+  let dragOverSide = $state<SpreadSide | null>(null);
+  let entryArtOverride = $state<Record<string, EdoArtId>>({});
 
-  // Quick Note Slip popover state
   let noteText = $state('');
   let noteColor = $state<'ochre' | 'blush' | 'sage' | 'indigo'>('ochre');
   let noteSide = $state<SpreadSide>('left_day');
 
-  // Photo picker & lightbox state
-  let photoInputEl = $state<HTMLInputElement | null>(null);
+  let flapOpen = $state(false);
+  let capsuleDays = $state(7);
+  let burnHardWipe = $state(false);
+
+  let photoInputEl: HTMLInputElement | undefined = $state();
   let photoTargetSide = $state<SpreadSide>('left_day');
-  let lightboxAttachment = $state<Attachment | null>(null);
 
-  // Per-entry custom artwork override tick
-  let artVersion = $state(0);
-
-  // Ritual state inside tiny "..." popover
-  let capsuleDays = $state(30);
-  let burnHardWipe = $state(true);
-
-  const palette = $derived(BOOK_THEMES[book.theme]);
-  const fabric = $derived(COVER_FABRICS[book.cover_fabric]);
+  const currentBundle = $derived(bundles[currentIndex] ?? null);
+  const currentEntry = $derived(currentBundle?.entry ?? null);
+  const attachments = $derived(currentBundle?.attachments ?? []);
+  const theme = $derived(BOOK_THEMES[book.theme] ?? BOOK_THEMES.washi_ink);
+  const fabric = $derived(COVER_FABRICS[book.cover_fabric] ?? COVER_FABRICS.indigo_cloth);
   const themeList = Object.values(BOOK_THEMES);
 
-  const currentBundle = $derived(spreads[currentIndex] ?? null);
-  const currentEntry = $derived(currentBundle?.entry ?? null);
+  const canGoPrev = $derived(currentIndex > 0);
+  const canGoNext = $derived(currentIndex < bundles.length - 1);
 
-  const activeMood = $derived<EverydayMoodSpec>(
-    moodFromEmotions(currentEntry?.emotions ?? []),
+  const activeMood = $derived(
+    currentEntry ? moodFromEmotions(currentEntry.emotions) : EVERYDAY_MOODS[2],
   );
 
   const activeArt = $derived.by(() => {
-    void artVersion;
-    const entryId = currentEntry?.id;
-    const custom = entryId ? getEntryCustomArt(entryId) : null;
-    const id: EdoArtId = custom ?? activeMood.artId;
-    return EDO_ARTWORKS[id] ?? EDO_ARTWORKS.cat;
+    if (!currentEntry) return EDO_ASCII_ARTWORKS[coverArtId] ?? EDO_ASCII_ARTWORKS.great_wave;
+    const explicit = entryArtOverride[currentEntry.id];
+    if (explicit && EDO_ASCII_ARTWORKS[explicit]) return EDO_ASCII_ARTWORKS[explicit];
+    const stored = getEntryArt(currentEntry.id, activeMood.artId);
+    return EDO_ASCII_ARTWORKS[stored] ?? EDO_ASCII_ARTWORKS.great_wave;
   });
 
   const leftPhotos = $derived(
-    (currentBundle?.attachments ?? []).filter(
-      (a) => a.side === 'left_day' && (a.kind === 'photo_ascii_polaroid' || a.kind === 'ink_doodle'),
-    ),
+    attachments.filter((a) => a.kind === 'photo_ascii_polaroid' && a.side === 'left_day'),
   );
   const rightPhotos = $derived(
-    (currentBundle?.attachments ?? []).filter(
-      (a) => a.side === 'right_truth' && (a.kind === 'photo_ascii_polaroid' || a.kind === 'ink_doodle'),
-    ),
+    attachments.filter((a) => a.kind === 'photo_ascii_polaroid' && a.side === 'right_truth'),
   );
   const leftNotes = $derived(
-    (currentBundle?.attachments ?? []).filter((a) => a.side === 'left_day' && a.kind === 'margin_note'),
+    attachments.filter((a) => a.kind === 'margin_note' && a.side === 'left_day'),
   );
   const rightNotes = $derived(
-    (currentBundle?.attachments ?? []).filter((a) => a.side === 'right_truth' && a.kind === 'margin_note'),
+    attachments.filter((a) => a.kind === 'margin_note' && a.side === 'right_truth'),
   );
 
-  const canGoPrev = $derived(currentIndex > 0);
-  const canGoNext = $derived(currentIndex < spreads.length - 1);
+  const isTimeCapsuleLocked = $derived(
+    Boolean(
+      currentEntry?.time_capsule_unlock_at &&
+        new Date(currentEntry.time_capsule_unlock_at).getTime() > Date.now(),
+    ),
+  );
 
-  const isTimeCapsuleLocked = $derived.by(() => {
-    const unlockAt = currentEntry?.time_capsule_unlock_at;
-    if (!unlockAt) return false;
-    return Date.parse(unlockAt) > Date.now();
-  });
+  // Subtle Octopath 2.5D diorama tilt (gentle enough that writing stays tack-sharp)
+  const bookTilt = $derived(
+    `rotateY(${(mouseX * 1.8).toFixed(2)}deg) rotateX(${(1.2 - mouseY * 1.4).toFixed(2)}deg)`,
+  );
 
-  function patchEntry(patch: Partial<SpreadEntry>) {
+  function toKanjiNumber(n: number): string {
+    const digits = ['〇', '一', '二', '三', '四', '五', '六', '七', '八', '九'];
+    if (n <= 9) return digits[n] ?? String(n);
+    if (n === 10) return '十';
+    if (n < 20) return `十${digits[n - 10]}`;
+    return String(n)
+      .split('')
+      .map((d) => digits[Number(d)] ?? d)
+      .join('');
+  }
+
+  function patchEntry(patch: Partial<SpreadEntry>): void {
     if (!currentEntry) return;
     onUpdateEntry({ ...currentEntry, ...patch });
   }
 
-  function selectEverydayMood(mood: EverydayMoodSpec) {
-    if (!currentEntry) return;
-    playPaperTurnSound();
-    patchEntry({
-      emotions: [{ kind: mood.emotion, label: mood.label, intensity: 80 }],
-    });
-  }
-
-  function toggleContextTag(tag: string) {
-    if (!currentEntry) return;
-    const exists = currentEntry.tags.includes(tag);
-    patchEntry({
-      tags: exists
-        ? currentEntry.tags.filter((t) => t !== tag)
-        : [...currentEntry.tags, tag],
-    });
-  }
-
-  function chooseEntryArtwork(artId: EdoArtId) {
-    if (!currentEntry) return;
-    playPaperTurnSound();
-    setEntryCustomArt(currentEntry.id, artId);
-    artVersion += 1;
-    artPickerOpen = false;
-  }
-
-  function flipPage(dir: 'next' | 'prev') {
+  function flipPage(dir: 'next' | 'prev'): void {
     if (flippingDir) return;
-    if (dir === 'prev' && !canGoPrev) return;
-    if (dir === 'next' && !canGoNext) return;
-    const target = dir === 'prev' ? currentIndex - 1 : currentIndex + 1;
-    flapOpen = false;
-    artPickerOpen = false;
-    notePopoverOpen = false;
-    moreMenuOpen = false;
+    const nextIdx = dir === 'next' ? currentIndex + 1 : currentIndex - 1;
+    if (nextIdx < 0 || nextIdx >= bundles.length) return;
     playPaperTurnSound();
     flippingDir = dir;
-    setTimeout(() => {
-      onSelectIndex(target);
-      setTimeout(() => {
-        flippingDir = null;
-      }, 150);
-    }, 130);
+    window.setTimeout(() => {
+      onSelectIndex(nextIdx);
+    }, 125);
+    window.setTimeout(() => {
+      flippingDir = null;
+    }, 260);
   }
 
-  async function addPhotoFile(file: File, side: SpreadSide) {
-    if (!currentEntry || !file.type.startsWith('image/')) return;
-    const dataUrl = await fileToCompactDataUrl(file, 720);
+  function selectEverydayMood(mood: EverydayMood): void {
+    if (!currentEntry) return;
     playHankoStampSound();
-    await onAddAttachment({
-      entry_id: currentEntry.id,
-      kind: 'photo_ascii_polaroid',
-      side,
-      title: file.name.replace(/\.[^.]+$/, '') || 'Photo Memory',
-      ascii_payload: 'polaroid',
-      blob_ref: dataUrl,
+    setEntryArt(currentEntry.id, mood.artId);
+    entryArtOverride = { ...entryArtOverride, [currentEntry.id]: mood.artId };
+    patchEntry({
+      emotions: [
+        {
+          kind: mood.backendEmotion,
+          intensity: mood.defaultIntensity,
+          label: mood.label,
+        },
+      ],
+      energy_level: mood.energy,
+      calm_level: mood.calm,
     });
   }
 
-  async function handlePhotoInputChange(e: Event) {
+  function toggleContextTag(tag: string): void {
+    if (!currentEntry) return;
+    const exists = currentEntry.tags.includes(tag);
+    const nextTags = exists
+      ? currentEntry.tags.filter((t) => t !== tag)
+      : [...currentEntry.tags, tag];
+    patchEntry({ tags: nextTags });
+  }
+
+  function chooseEntryArtwork(artId: EdoArtId): void {
+    if (!currentEntry) return;
+    playPaperTurnSound();
+    setEntryArt(currentEntry.id, artId);
+    entryArtOverride = { ...entryArtOverride, [currentEntry.id]: artId };
+    artPickerOpen = false;
+  }
+
+  async function addPhotoFile(file: File, side: SpreadSide): Promise<void> {
+    if (!file.type.startsWith('image/')) return;
+    playPaperTurnSound();
+    const compactDataUrl = await fileToCompactDataUrl(file, 960);
+    const cleanName = file.name.replace(/\.[^.]+$/, '').slice(0, 42) || 'Photo Memory';
+    await onAddAttachment({
+      kind: 'photo_ascii_polaroid',
+      side,
+      title: cleanName,
+      ascii_payload: 'ascii',
+      blob_ref: compactDataUrl,
+      duration_ms: null,
+    });
+  }
+
+  async function handleFileInput(e: Event): Promise<void> {
     const input = e.currentTarget as HTMLInputElement;
     const file = input.files?.[0];
-    if (file) {
-      await addPhotoFile(file, photoTargetSide);
-      input.value = '';
-    }
+    input.value = '';
+    if (!file) return;
+    await addPhotoFile(file, photoTargetSide);
   }
 
-  async function handleDrop(side: SpreadSide, e: DragEvent) {
-    e.preventDefault();
-    dragOverSide = null;
-    const file = e.dataTransfer?.files?.[0];
-    if (file && file.type.startsWith('image/')) {
-      await addPhotoFile(file, side);
-    }
-  }
-
-  async function handleWindowPaste(e: ClipboardEvent) {
-    if (!currentEntry || indexOpen) return;
+  async function handlePaste(e: ClipboardEvent): Promise<void> {
     const items = e.clipboardData?.items;
     if (!items) return;
-    for (const item of Array.from(items)) {
+    for (const item of items) {
       if (item.type.startsWith('image/')) {
         const file = item.getAsFile();
         if (file) {
@@ -251,129 +253,120 @@
     }
   }
 
-  async function cyclePhotoStyle(att: Attachment, nextStyle: PhotoMemoryStyle) {
-    if (!currentEntry || !att.blob_ref) return;
+  async function handleDrop(side: SpreadSide, e: DragEvent): Promise<void> {
+    e.preventDefault();
+    dragOverSide = null;
+    const file = e.dataTransfer?.files?.[0];
+    if (file && file.type.startsWith('image/')) {
+      await addPhotoFile(file, side);
+    }
+  }
+
+  async function cyclePhotoStyle(att: Attachment, nextStyle: PhotoRenderStyle): Promise<void> {
     playPaperTurnSound();
     await onDeleteAttachment(att.id);
     await onAddAttachment({
-      entry_id: currentEntry.id,
-      kind: att.kind,
+      kind: 'photo_ascii_polaroid',
       side: att.side,
       title: att.title,
       ascii_payload: nextStyle,
       blob_ref: att.blob_ref,
+      duration_ms: null,
     });
   }
 
-  async function pinNoteSlip() {
-    const trimmed = noteText.trim();
-    if (!trimmed || !currentEntry) return;
+  async function pinNoteSlip(): Promise<void> {
+    const clean = noteText.trim();
+    if (!clean) return;
     playPaperTurnSound();
     await onAddAttachment({
-      entry_id: currentEntry.id,
       kind: 'margin_note',
       side: noteSide,
       title: noteColor,
-      ascii_payload: trimmed,
+      ascii_payload: clean,
+      blob_ref: null,
+      duration_ms: null,
     });
     noteText = '';
     notePopoverOpen = false;
   }
 
-  function toggleSecretFlap() {
+  function toggleSecretFlap(): void {
     if (!currentEntry) return;
-    playPaperTurnSound();
     if (currentEntry.sealed_flap !== null) {
       patchEntry({ sealed_flap: null });
+      flapOpen = false;
     } else {
-      patchEntry({ sealed_flap: 'Tucked privately beneath the page — excluded from search.' });
+      patchEntry({ sealed_flap: 'Only for myself…' });
       flapOpen = true;
     }
     moreMenuOpen = false;
   }
 
-  function sealTimeCapsule() {
-    playHankoStampSound();
-    const unlock = new Date(Date.now() + Math.max(1, capsuleDays) * 86_400_000).toISOString();
+  function sealTimeCapsule(): void {
+    if (!currentEntry) return;
+    const unlock = new Date(Date.now() + capsuleDays * 86_400_000).toISOString();
     patchEntry({ time_capsule_unlock_at: unlock });
     moreMenuOpen = false;
   }
 
-  function toggleSound() {
-    soundOn = !soundOn;
-    setSoundEnabled(soundOn);
-    if (soundOn) playPaperTurnSound();
-  }
-
-  function handleKeydown(e: KeyboardEvent) {
-    if (e.key === 'Escape') {
-      indexOpen = false;
-      artPickerOpen = false;
-      notePopoverOpen = false;
-      moreMenuOpen = false;
-      lightboxAttachment = null;
-      return;
-    }
-    const tag = (e.target as HTMLElement | null)?.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || indexOpen || notePopoverOpen) return;
-    if (e.key === 'ArrowLeft') flipPage('prev');
-    if (e.key === 'ArrowRight') flipPage('next');
-  }
-
-  function toKanjiNumber(num: number): string {
-    const digits = ['〇', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十'];
-    return digits[num] ?? String(num);
+  function toggleMute(): void {
+    muted = !muted;
+    setSoundEnabled(!muted);
   }
 </script>
 
-<svelte:window onkeydown={handleKeydown} onpaste={(e) => void handleWindowPaste(e)} />
+<svelte:window onpaste={(e) => void handlePaste(e)} />
 
 <input
   bind:this={photoInputEl}
   type="file"
-  accept="image/png,image/jpeg,image/webp,image/gif"
+  accept="image/*"
   class="hidden-file-input"
-  onchange={(e) => void handlePhotoInputChange(e)}
+  onchange={(e) => void handleFileInput(e)}
 />
 
 {#if currentEntry}
   <div
-    class="semi3d-spread-stage"
+    class="hd2d-spread-stage"
     style="
-      {themeCssVars(palette)};
+      --paper-base: {theme.paperBase};
+      --paper-tint: {theme.paperTint};
+      --paper-rule: {theme.paperRule};
+      --page-stack: {theme.pageStack};
+      --ink-primary: {theme.inkPrimary};
+      --ink-muted: {theme.inkMuted};
+      --ink-mist: {theme.inkMist};
+      --vermilion: {theme.vermilion};
       --board-col: {fabric.base};
-      --spine-col: {fabric.spineTint};
     "
   >
-    <!-- Semi-3D Floating Open Book Container (Pure Option A, 2.5D layered depth, zero Three.js lag!) -->
-    <div class="semi3d-open-book">
-      <div class="spread-contact-shadow" aria-hidden="true"></div>
-
-      <!-- Subtle Cloth & Bronze Book Cover Rim Peeking Around Pages -->
+    <!-- Octopath x Eastward x Okami Floating Semi-3D Open Book Diorama -->
+    <div class="hd2d-open-book" style="transform: {bookTilt};">
+      <div class="spread-diorama-shadow" aria-hidden="true"></div>
       <span class="board-corner tl" aria-hidden="true"></span>
       <span class="board-corner tr" aria-hidden="true"></span>
       <span class="board-corner bl" aria-hidden="true"></span>
       <span class="board-corner br" aria-hidden="true"></span>
 
-      <!-- Left & Right Stepped Multi-Leaf Deckle Paper Stacks -->
+      <!-- Left & Right Thick Multi-Leaf Deckle Paper Stacks -->
       <div class="leaf-stack left" aria-hidden="true"></div>
       <div class="leaf-stack right" aria-hidden="true"></div>
 
-      <!-- Main Arched-Light Open Paper Spread -->
-      <div class={['paper-spread', flippingDir && `flip-${flippingDir}`]}>
-        <!-- Quiet Upper Margin Controls -->
+      <!-- Supple Hand-Ruled Washi Double-Page Spread -->
+      <div class="paper-spread">
+        <!-- Quiet Top Bar with Crimson Silk Ribbon -->
         <div class="top-whisper-bar">
           <div class="tw-left">
-            <button type="button" class="whisper-link" onclick={onOpenShelf} aria-label="Library Shelf">
+            <button type="button" class="whisper-link" onclick={onOpenShelf} aria-label="Open Library Shelf">
               ← Shelf
             </button>
             <span class="tw-dot">·</span>
-            <button type="button" class="whisper-link" onclick={onCloseCover} aria-label="Fold Cover">
+            <button type="button" class="whisper-link" onclick={onCloseBook} aria-label="Close Book Cover">
               Close Book
             </button>
           </div>
 
-          <!-- Hanging Crimson Silk Bookmark Ribbon -> Compact Index & Instant Search -->
           <button
             type="button"
             class="ribbon-bookmark"
@@ -381,27 +374,31 @@
               playPaperTurnSound();
               indexOpen = true;
             }}
-            aria-label="Open Index and Search"
+            aria-label="Pull Silk Ribbon for Index and Search"
           >
             <span>栞</span>
             <small>Index · Search</small>
           </button>
 
           <div class="tw-right">
-            <span class="save-badge">
-              {saveStatus === 'saving' ? 'Saving…' : saveStatus === 'dirty' ? 'Editing' : 'Saved'}
-            </span>
+            <span class="save-badge">{saving ? 'Saving…' : 'Saved'}</span>
             <button
               type="button"
               class="mini-ctrl"
-              onclick={() => onToggleBookmark(currentEntry.id, !currentEntry.is_bookmarked)}
-              aria-label="Toggle silk bookmark"
-              title="Bookmark this entry"
+              onclick={() => void onToggleBookmark(currentEntry.id, !currentEntry.is_bookmarked)}
+              aria-label="Toggle Bookmark"
+              title="Bookmark leaf"
             >
               {currentEntry.is_bookmarked ? '★' : '☆'}
             </button>
-            <button type="button" class="mini-ctrl" onclick={toggleSound} aria-label="Toggle sound" title="Toggle sound">
-              {soundOn ? '♪' : '✕'}
+            <button
+              type="button"
+              class="mini-ctrl"
+              onclick={toggleMute}
+              aria-label={muted ? 'Unmute sounds' : 'Mute sounds'}
+              title={muted ? 'Unmute sounds' : 'Mute sounds'}
+            >
+              {muted ? '×' : '♪'}
             </button>
             <button
               type="button"
@@ -419,7 +416,7 @@
 
         <!-- Double-Page Writing Grid -->
         <div class="double-page-grid">
-          <!-- LEFT PAGE: THE DAY -->
+          <!-- LEFT PAGE: THE DAY + SHIORI HIGH-RENDER EDO ASCII HEADER PLATE -->
           <section
             class={['folio-page left-page', dragOverSide === 'left_day' && 'drop-highlight']}
             aria-label="Left Page: The Day"
@@ -445,23 +442,28 @@
                   playPaperTurnSound();
                   artPickerOpen = !artPickerOpen;
                 }}
-                aria-label="Change Edo Illustration"
+                aria-label="Change Edo ASCII Artwork"
               >
-                {activeArt.kanji} · {activeArt.name} ▾
+                {activeArt.kanji} · {activeArt.title} ▾
               </button>
             </header>
 
-            <!-- Blended Transparent Okami x Eastward Woodblock Header Art (ZERO rectangular border!) -->
+            <!-- Recessed Shiori High-Render Colored ASCII Edo Masterpiece Banner -->
             <button
               type="button"
-              class="blended-art-header"
+              class="ascii-banner-plate"
               onclick={() => {
                 playPaperTurnSound();
                 artPickerOpen = !artPickerOpen;
               }}
-              aria-label={`${activeArt.name} illustration — click to change`}
+              aria-label={`${activeArt.title} by ${activeArt.artist} — click to change Edo ASCII artwork`}
             >
-              <img src={activeArt.ditherUrl} alt={activeArt.name} class="blended-art-img" />
+              <img
+                src={activeArt.bannerAsciiUrl}
+                alt={`${activeArt.title} rendered in high-render colored ASCII`}
+                class="ascii-banner-img"
+              />
+              <span class="banner-credit">{activeArt.artist} · {activeArt.year}</span>
             </button>
 
             {#if currentEntry.burned_at}
@@ -487,7 +489,7 @@
                 <textarea
                   class={['washi-prose', (leftPhotos.length > 0 || leftNotes.length > 0) && 'with-media']}
                   value={currentEntry.day_narrative}
-                  placeholder="Write what happened today… Paste (Ctrl+V) or drop any photo right onto the page."
+                  placeholder="Write what happened today… Paste (Ctrl+V) or drop any photo to turn it into High-Render ASCII or a Polaroid."
                   oninput={(e) => patchEntry({ day_narrative: e.currentTarget.value })}
                 ></textarea>
 
@@ -534,7 +536,7 @@
           <!-- Shaded 2.5D Central Spine Crease -->
           <div class="spine-gutter" aria-hidden="true"></div>
 
-          <!-- RIGHT PAGE: HOW IT WENT (1-Click Everyday Moods + Reflection + Effortless Photo Memories) -->
+          <!-- RIGHT PAGE: HOW TODAY FELT (Eastward Pixel-Bevel Edo Mood Bar + Reflection) -->
           <section
             class={['folio-page right-page', dragOverSide === 'right_truth' && 'drop-highlight']}
             aria-label="Right Page: The Truth"
@@ -555,19 +557,20 @@
               </div>
             </header>
 
-            <!-- 1-Click Everyday Mood Bar (Normal Human Moods x Edo Animal Woodblock Emblems!) -->
+            <!-- Crisp Eastward x Okami 1-Click Everyday Mood Bar (Hand-Inked Kanji Chops!) -->
             <div class="everyday-mood-bar" role="radiogroup" aria-label="How did today go?">
               {#each EVERYDAY_MOODS as mood (mood.id)}
                 <button
                   type="button"
                   role="radio"
                   aria-checked={activeMood.id === mood.id}
-                  class={['mood-pill', activeMood.id === mood.id && 'selected']}
+                  class={['mood-chop-btn', activeMood.id === mood.id && 'selected']}
+                  style="--mood-swatch: {mood.swatch};"
                   onclick={() => selectEverydayMood(mood)}
                   title={`${mood.label} — ${mood.hint}`}
                 >
-                  <img src={EDO_ARTWORKS[mood.artId].badgeUrl} alt="" class="mood-animal-img" />
-                  <span>{mood.shortLabel}</span>
+                  <span class="mood-kanji-seal" aria-hidden="true">{mood.kanji}</span>
+                  <span class="mood-word">{mood.shortLabel}</span>
                 </button>
               {/each}
             </div>
@@ -653,7 +656,7 @@
                     photoTargetSide = 'left_day';
                     photoInputEl?.click();
                   }}
-                  title="Add a photo memory (or press Ctrl+V / drag onto page)"
+                  title="Add a photo (turns into High-Render ASCII, Polaroid, or Sumi Ink Wash)"
                 >
                   ＋ Photo
                 </button>
@@ -682,7 +685,7 @@
               </div>
 
               <div class="foot-nav-right">
-                <span class="leaf-count">{currentIndex + 1} / {spreads.length}</span>
+                <span class="leaf-count">{currentIndex + 1} / {bundles.length}</span>
                 <button
                   type="button"
                   class="turn-btn"
@@ -697,30 +700,30 @@
           </section>
         </div>
 
-        <!-- Snappy 2.5D Turning Page Shadow Leaf Overlay -->
         {#if flippingDir}
           <div class={['turn-leaf-anim', flippingDir]} aria-hidden="true"></div>
         {/if}
       </div>
     </div>
 
-    <!-- Clean Compact Popovers (Zero Giant Workshop Modal!) -->
+    <!-- High-Render Edo ASCII Artwork Picker Popover -->
     {#if artPickerOpen}
       <div class="mini-scrim" role="presentation" onclick={(e) => e.target === e.currentTarget && (artPickerOpen = false)}>
         <div class="mini-popover art-pop" role="dialog" aria-label="Choose Edo Page Artwork">
           <div class="mp-head">
-            <strong>Choose Edo Artwork for This Entry</strong>
+            <strong>Edo High-Render ASCII Artwork</strong>
             <button type="button" onclick={() => (artPickerOpen = false)} aria-label="Close Artwork Picker">×</button>
           </div>
           <div class="mp-art-grid">
-            {#each EDO_ARTWORK_LIST as art (art.id)}
+            {#each EDO_ASCII_LIST as art (art.id)}
               <button
                 type="button"
                 class={['mp-art-btn', activeArt.id === art.id && 'selected']}
                 onclick={() => chooseEntryArtwork(art.id)}
               >
-                <img src={art.badgeUrl} alt="" />
-                <span>{art.name}</span>
+                <img src={art.thumbAsciiUrl} alt="" />
+                <span class="mp-art-title">{art.title}</span>
+                <small>{art.artist}</small>
               </button>
             {/each}
           </div>
@@ -832,11 +835,11 @@
 
     <RibbonIndexPopup
       open={indexOpen}
-      {spreads}
+      spreads={bundles}
       {currentIndex}
       onClose={() => (indexOpen = false)}
       {onSelectIndex}
-      {onNewSpread}
+      onNewSpread={() => void onNewSpread()}
       {onSearch}
     />
   </div>
@@ -845,71 +848,71 @@
 <style>
   .hidden-file-input { display: none; }
 
-  .semi3d-spread-stage {
+  .hd2d-spread-stage {
     position: relative;
     width: 100%;
     height: 100%;
     padding: 16px 22px 20px;
     display: grid;
     place-items: center;
-    perspective: 1800px;
+    perspective: 1850px;
   }
 
-  .semi3d-open-book {
+  .hd2d-open-book {
     position: relative;
-    width: min(1110px, 95vw);
-    height: min(726px, 93vh);
+    width: min(1120px, 95vw);
+    height: min(730px, 93vh);
     display: flex;
     align-items: stretch;
     background: var(--board-col);
-    padding: 7px 14px 10px;
-    border-radius: 6px;
-    border: 1.5px solid #24170f;
-    box-shadow: 0 24px 56px rgba(18, 11, 5, 0.42);
+    padding: 8px 15px 11px;
+    border: 2.5px solid #16110e;
+    box-shadow:
+      inset 2px 2px 0 rgba(255, 236, 198, 0.2),
+      inset -3px -3px 0 rgba(10, 6, 4, 0.45),
+      0 26px 56px rgba(14, 9, 5, 0.48);
+    transition: transform 0.16s ease-out;
   }
 
-  .spread-contact-shadow {
+  .spread-diorama-shadow {
     position: absolute;
-    inset: 14px -8px -18px;
-    background: radial-gradient(ellipse at 50% 60%, rgba(18, 11, 5, 0.34), transparent 76%);
+    inset: 16px -12px -22px;
+    background: radial-gradient(ellipse at 50% 60%, rgba(14, 9, 5, 0.46), transparent 76%);
     pointer-events: none;
     z-index: -1;
   }
 
-  /* Subtle Aged Antique Bronze Cover Corners */
   .board-corner {
     position: absolute;
     width: 24px;
     height: 24px;
-    background: linear-gradient(135deg, #b59254, #7d6031);
-    border: 1px solid rgba(38, 26, 12, 0.52);
+    background: linear-gradient(135deg, #d8b267, #967238 62%, #634820);
+    border: 2px solid #16110e;
     z-index: 1;
     pointer-events: none;
   }
 
-  .board-corner.tl { top: -1px; left: -1px; border-radius: 5px 0 8px 0; }
-  .board-corner.tr { top: -1px; right: -1px; border-radius: 0 5px 0 8px; }
-  .board-corner.bl { bottom: -1px; left: -1px; border-radius: 0 8px 0 5px; }
-  .board-corner.br { bottom: -1px; right: -1px; border-radius: 8px 0 5px 0; }
+  .board-corner.tl { top: -2px; left: -2px; clip-path: polygon(0 0, 100% 0, 60% 100%, 0 100%); }
+  .board-corner.tr { top: -2px; right: -2px; clip-path: polygon(0 0, 100% 0, 100% 100%, 40% 100%); }
+  .board-corner.bl { bottom: -2px; left: -2px; clip-path: polygon(0 0, 60% 0, 100% 100%, 0 100%); }
+  .board-corner.br { bottom: -2px; right: -2px; clip-path: polygon(40% 0, 100% 0, 100% 100%, 0 100%); }
 
-  /* 2.5D Stepped Multi-Leaf Deckle Paper Stacks on Left & Right Edges */
   .leaf-stack {
-    width: 11px;
+    width: 12px;
     background: repeating-linear-gradient(
       90deg,
       var(--page-stack) 0px,
       var(--page-stack) 2px,
-      rgba(58, 42, 24, 0.2) 3px
+      rgba(50, 34, 18, 0.26) 3px
     );
-    border-top: 1px solid rgba(58, 42, 24, 0.4);
-    border-bottom: 1px solid rgba(58, 42, 24, 0.45);
+    border-top: 1.5px solid #1a120d;
+    border-bottom: 1.5px solid #1a120d;
     z-index: 2;
   }
 
-  .leaf-stack.left { border-left: 1px solid rgba(46, 32, 18, 0.45); border-radius: 3px 0 0 3px; }
-  .leaf-stack.right { border-right: 1px solid rgba(46, 32, 18, 0.45); border-radius: 0 3px 3px 0; }
+  .leaf-stack.left { border-left: 2px solid #1a120d; }
+  .leaf-stack.right { border-right: 2px solid #1a120d; }
 
-  /* Main Supple Arched-Light Washi Paper Spread */
   .paper-spread {
     position: relative;
     flex: 1;
@@ -919,18 +922,18 @@
     flex-direction: column;
     background-color: var(--paper-base);
     background-image:
-      linear-gradient(90deg, rgba(46, 32, 18, 0.08) 0%, transparent 4%, transparent 46%, rgba(36, 24, 12, 0.14) 50%, transparent 54%, transparent 96%, rgba(46, 32, 18, 0.08) 100%),
+      linear-gradient(90deg, rgba(46, 32, 18, 0.1) 0%, transparent 4%, transparent 46%, rgba(30, 18, 10, 0.18) 50%, transparent 54%, transparent 96%, rgba(46, 32, 18, 0.1) 100%),
       linear-gradient(0deg, var(--paper-tint), var(--paper-tint)),
       url('/assets/materials/soft_washi_albedo.jpg');
     background-size: 100% 100%, 100% 100%, cover;
     color: var(--ink-primary);
-    border-radius: 2px;
-    box-shadow: inset 0 0 24px rgba(56, 38, 20, 0.14);
+    border-top: 1.5px solid #1a120d;
+    border-bottom: 1.5px solid #1a120d;
+    box-shadow: inset 0 0 26px rgba(48, 32, 16, 0.16);
     overflow: hidden;
     z-index: 3;
   }
 
-  /* Quiet Top Margin Bar */
   .top-whisper-bar {
     display: flex;
     align-items: center;
@@ -955,10 +958,10 @@
   .whisper-link:hover { color: var(--vermilion); }
 
   .ribbon-bookmark {
-    background: #a33024;
-    color: #f8eedb;
-    border: none;
-    border-radius: 0 0 4px 4px;
+    background: #a83226;
+    color: #faf0dc;
+    border: 1.5px solid #17110d;
+    border-top: none;
     padding: 3px 12px 5px;
     margin-top: -10px;
     display: flex;
@@ -967,7 +970,7 @@
     font-family: var(--font-brush);
     font-size: 0.78rem;
     cursor: pointer;
-    box-shadow: 0 4px 10px rgba(24, 10, 6, 0.26);
+    box-shadow: 2px 3px 0 rgba(16, 8, 5, 0.34);
     transition: transform 0.14s ease;
   }
 
@@ -977,12 +980,11 @@
   .save-badge { font-family: var(--font-mono); font-size: 0.56rem; color: var(--ink-mist); margin-right: 3px; }
 
   .mini-ctrl {
-    width: 21px;
-    height: 21px;
-    border: 1px solid rgba(56, 40, 26, 0.22);
-    border-radius: 3px;
-    background: rgba(255, 250, 240, 0.52);
-    color: var(--ink-muted);
+    width: 22px;
+    height: 22px;
+    border: 1.5px solid rgba(36, 24, 16, 0.38);
+    background: rgba(255, 250, 240, 0.62);
+    color: var(--ink-primary);
     font-size: 0.68rem;
     display: grid;
     place-items: center;
@@ -990,9 +992,8 @@
   }
 
   .mini-ctrl.drag { cursor: grab; }
-  .mini-ctrl.close:hover { background: var(--vermilion); color: #fff; border-color: var(--vermilion); }
+  .mini-ctrl.close:hover { background: var(--vermilion); color: #fff; border-color: #17110d; }
 
-  /* Double Page Grid */
   .double-page-grid {
     flex: 1;
     min-height: 0;
@@ -1011,15 +1012,15 @@
     overflow: hidden;
   }
 
-  .folio-page.drop-highlight { outline: 2px dashed var(--vermilion); outline-offset: -4px; border-radius: 4px; }
+  .folio-page.drop-highlight { outline: 2px dashed var(--vermilion); outline-offset: -4px; }
 
   .spine-gutter {
     background: linear-gradient(
       90deg,
       rgba(44, 30, 18, 0) 0%,
-      rgba(36, 22, 12, 0.16) 45%,
-      rgba(22, 13, 6, 0.28) 50%,
-      rgba(36, 22, 12, 0.14) 55%,
+      rgba(36, 22, 12, 0.18) 45%,
+      rgba(18, 10, 5, 0.32) 50%,
+      rgba(36, 22, 12, 0.16) 55%,
       rgba(44, 30, 18, 0) 100%
     );
   }
@@ -1030,12 +1031,12 @@
   .date-kanji {
     width: 26px;
     height: 26px;
-    border: 1.4px solid var(--ink-primary);
-    border-radius: 3px;
+    border: 1.8px solid var(--ink-primary);
     display: grid;
     place-items: center;
     font-family: var(--font-brush);
     font-size: 0.96rem;
+    box-shadow: 2px 2px 0 rgba(20, 14, 10, 0.16);
   }
 
   .date-kanji.truth { border-color: var(--vermilion); color: var(--vermilion); }
@@ -1043,106 +1044,131 @@
   .date-tag small { display: block; font-family: var(--font-mono); font-size: 0.56rem; letter-spacing: 0.1em; color: var(--ink-muted); }
 
   .art-swap-chip {
-    background: transparent;
-    border: 1px dashed rgba(56, 40, 26, 0.28);
-    border-radius: 4px;
+    background: rgba(20, 16, 24, 0.08);
+    border: 1.5px solid rgba(36, 26, 18, 0.36);
     padding: 3px 8px;
-    font-family: var(--font-brush);
-    font-size: 0.7rem;
-    color: var(--ink-muted);
+    font-family: var(--font-mono);
+    font-size: 0.62rem;
+    color: var(--ink-primary);
     cursor: pointer;
   }
 
   .art-swap-chip:hover { border-color: var(--vermilion); color: var(--vermilion); }
 
-  /* Blended Transparent Okami x Eastward Header Illustration (ZERO box, ZERO border!) */
-  .blended-art-header {
+  /* Recessed Shiori High-Render Colored ASCII Edo Masterpiece Banner */
+  .ascii-banner-plate {
+    position: relative;
     appearance: none;
-    background: transparent;
-    border: none;
+    background: #121018;
+    border: 2px solid #16110e;
+    outline: 1px solid rgba(224, 184, 114, 0.48);
+    outline-offset: -4px;
     padding: 0;
     height: 158px;
     flex-shrink: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    cursor: pointer;
     overflow: hidden;
-    transition: transform 0.18s ease;
+    cursor: pointer;
+    box-shadow: 3px 3px 0 rgba(18, 12, 8, 0.32);
+    transition: transform 0.15s ease;
   }
 
-  .blended-art-header:hover { transform: scale(1.015); }
+  .ascii-banner-plate:hover { transform: translateY(-1px); }
 
-  .blended-art-img {
-    max-width: 100%;
-    max-height: 154px;
-    object-fit: contain;
-    image-rendering: pixelated;
+  .ascii-banner-img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+
+  .banner-credit {
+    position: absolute;
+    right: 6px;
+    bottom: 6px;
+    background: rgba(16, 14, 20, 0.86);
+    border: 1px solid rgba(224, 184, 114, 0.48);
+    color: #e8d2a4;
+    padding: 2px 7px;
+    font-family: var(--font-mono);
+    font-size: 0.56rem;
+    letter-spacing: 0.04em;
   }
 
   .entry-title-in {
     flex: 0 0 auto;
     width: 100%;
     border: none;
-    border-bottom: 1px dashed rgba(56, 40, 26, 0.24);
+    border-bottom: 1.5px dashed rgba(56, 40, 26, 0.28);
     padding: 2px 0 4px;
     background: transparent;
     color: var(--ink-primary);
     font-family: var(--font-brush);
-    font-size: 1.32rem;
+    font-size: 1.3rem;
     outline: none;
     user-select: text;
   }
 
-  /* 1-Click Everyday Mood Bar (Normal Human Moods x Edo Animal Emblems!) */
+  /* Crisp Eastward x Okami Everyday Mood Bar (Hand-Inked Kanji Chops — Zero Stickers!) */
   .everyday-mood-bar {
     display: grid;
     grid-template-columns: repeat(7, minmax(0, 1fr));
-    gap: 4px;
-    padding: 2px 0 6px;
-    border-bottom: 1px dashed rgba(56, 40, 26, 0.2);
+    gap: 5px;
+    padding: 3px 0 8px;
+    border-bottom: 1.5px dashed rgba(56, 40, 26, 0.24);
   }
 
-  .mood-pill {
-    background: transparent;
-    border: 1px solid transparent;
-    border-radius: 5px;
-    padding: 4px 2px 5px;
+  .mood-chop-btn {
+    background: rgba(255, 250, 240, 0.5);
+    border: 1.5px solid rgba(36, 26, 18, 0.28);
+    padding: 5px 2px 4px;
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 2px;
+    gap: 3px;
     cursor: pointer;
     color: var(--ink-muted);
-    transition: background 0.14s ease, border-color 0.14s ease, transform 0.14s ease;
+    box-shadow: 2px 2px 0 rgba(20, 14, 10, 0.14);
+    transition: transform 0.12s ease, border-color 0.12s ease;
   }
 
-  .mood-pill:hover {
-    background: rgba(56, 40, 26, 0.06);
-    transform: translateY(-2px);
+  .mood-chop-btn:hover {
+    transform: translate(-1px, -1px);
+    border-color: var(--mood-swatch);
+    color: var(--ink-primary);
   }
 
-  .mood-pill.selected {
-    background: rgba(166, 51, 38, 0.1);
-    border-color: rgba(166, 51, 38, 0.56);
-    color: var(--vermilion);
-    font-weight: 700;
+  .mood-chop-btn.selected {
+    background: var(--mood-swatch);
+    border-color: #16110e;
+    color: #fbf3e2;
+    box-shadow: 2px 2px 0 #16110e;
   }
 
-  .mood-animal-img {
-    width: 40px;
-    height: 40px;
-    object-fit: contain;
-    image-rendering: pixelated;
+  .mood-kanji-seal {
+    width: 26px;
+    height: 26px;
+    border: 1.5px solid var(--mood-swatch);
+    color: var(--mood-swatch);
+    background: rgba(255, 251, 242, 0.72);
+    font-family: var(--font-brush);
+    font-size: 0.98rem;
+    display: grid;
+    place-items: center;
   }
 
-  .mood-pill span {
-    font-family: var(--font-serif);
-    font-size: 0.6rem;
+  .mood-chop-btn.selected .mood-kanji-seal {
+    border-color: rgba(255, 244, 222, 0.72);
+    background: rgba(16, 12, 10, 0.22);
+    color: #fff8ea;
+  }
+
+  .mood-word {
+    font-family: var(--font-mono);
+    font-size: 0.54rem;
+    font-weight: 600;
     white-space: nowrap;
   }
 
-  /* Quick Context Chips */
   .context-chips {
     display: flex;
     flex-wrap: wrap;
@@ -1151,18 +1177,17 @@
 
   .ctx-chip {
     background: transparent;
-    border: 1px solid rgba(56, 40, 26, 0.2);
-    border-radius: 12px;
-    padding: 2px 8px;
+    border: 1.5px solid rgba(46, 34, 22, 0.26);
+    padding: 2px 7px;
     font-family: var(--font-mono);
-    font-size: 0.58rem;
+    font-size: 0.56rem;
     color: var(--ink-muted);
     cursor: pointer;
   }
 
   .ctx-chip.on {
-    background: #2b1f16;
-    border-color: #2b1f16;
+    background: #1f1712;
+    border-color: #16110e;
     color: #f6ebd6;
   }
 
@@ -1217,155 +1242,216 @@
   .washi-note {
     position: relative;
     padding: 7px 24px 7px 10px;
-    border-left: 3px solid var(--vermilion);
-    border-radius: 0 3px 3px 0;
+    border: 1.5px solid #2b2017;
+    border-left: 4px solid var(--vermilion);
     font-size: 0.78rem;
   }
 
-  .washi-note.ochre { background: rgba(235, 215, 173, 0.62); }
-  .washi-note.blush { background: rgba(232, 199, 190, 0.62); }
-  .washi-note.sage { background: rgba(210, 220, 196, 0.62); }
-  .washi-note.indigo { background: rgba(202, 212, 222, 0.62); }
-  .washi-note p { margin: 0; }
-  .note-rm { position: absolute; top: 3px; right: 5px; background: none; border: none; color: var(--ink-muted); cursor: pointer; }
+  .washi-note.ochre { background: rgba(235, 215, 173, 0.72); }
+  .washi-note.blush { background: rgba(235, 200, 198, 0.72); }
+  .washi-note.sage { background: rgba(196, 214, 198, 0.72); border-left-color: #4b6e57; }
+  .washi-note.indigo { background: rgba(196, 208, 224, 0.72); border-left-color: #2f4b6e; }
+  .washi-note p { margin: 0; line-height: 1.4; }
+  .note-rm { position: absolute; top: 3px; right: 5px; background: none; border: none; color: inherit; cursor: pointer; }
 
-  .secret-crease { border: 1px dashed rgba(166, 51, 38, 0.44); background: rgba(166, 51, 38, 0.05); border-radius: 4px; padding: 6px 9px; }
-  .crease-toggle { background: none; border: none; padding: 0; color: var(--vermilion); font-family: var(--font-brush); font-size: 0.76rem; cursor: pointer; }
-  .crease-textarea { width: 100%; margin-top: 4px; border: none; background: transparent; color: var(--ink-primary); font-family: var(--font-serif); font-style: italic; font-size: 0.8rem; resize: none; outline: none; user-select: text; }
-
-  .folio-bottom {
-    margin-top: auto;
-    padding-top: 5px;
-    border-top: 1px solid var(--paper-rule);
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 8px;
+  .secret-crease {
+    border: 1.5px dashed rgba(168, 50, 38, 0.48);
+    padding: 5px 8px;
+    background: rgba(168, 50, 38, 0.05);
   }
 
-  .quiet-tools { display: flex; align-items: center; gap: 5px; }
-  .foot-nav-right { display: flex; align-items: center; gap: 10px; }
-  .leaf-count, .leaf-num { font-family: var(--font-brush); font-size: 0.74rem; color: var(--ink-muted); }
+  .crease-toggle {
+    background: none;
+    border: none;
+    color: var(--vermilion);
+    font-family: var(--font-brush);
+    font-size: 0.76rem;
+    cursor: pointer;
+    padding: 0;
+  }
+
+  .crease-textarea {
+    margin-top: 4px;
+    width: 100%;
+    border: 1.5px solid rgba(56, 40, 26, 0.28);
+    background: rgba(255, 252, 246, 0.76);
+    padding: 5px 7px;
+    font-family: var(--font-serif);
+    font-size: 0.8rem;
+    color: var(--ink-primary);
+    resize: none;
+    user-select: text;
+  }
+
+  .sealed-state {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    color: var(--ink-muted);
+    font-family: var(--font-brush);
+  }
+
+  .sealed-state span { font-size: 2rem; color: var(--vermilion); }
+
+  .folio-bottom {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-top: 6px;
+    border-top: 1px solid rgba(56, 40, 26, 0.16);
+  }
+
+  .quiet-tools, .foot-nav-right { display: flex; align-items: center; gap: 6px; }
 
   .q-tool {
-    background: rgba(255, 251, 242, 0.62);
-    border: 1px solid rgba(56, 40, 26, 0.26);
-    border-radius: 4px;
+    background: rgba(255, 250, 240, 0.68);
+    border: 1.5px solid #2b1f16;
     padding: 3px 9px;
     font-family: var(--font-brush);
     font-size: 0.74rem;
     color: var(--ink-primary);
     cursor: pointer;
+    box-shadow: 2px 2px 0 rgba(20, 14, 10, 0.16);
   }
 
-  .q-tool:hover, .q-tool.active { background: #2b1f16; color: #f6ebd6; border-color: #2b1f16; }
-  .q-tool.danger { border-color: #a63326; color: #a63326; }
-  .q-tool.danger:hover { background: #a63326; color: #fff; }
+  .q-tool:hover, .q-tool.active { background: #1f1712; color: #f6ebd6; border-color: #16110e; }
+  .q-tool.danger { border-color: #a83226; color: #a83226; }
+  .q-tool.danger:hover { background: #a83226; color: #fff; }
 
-  .turn-btn { background: none; border: none; color: var(--ink-primary); font-family: var(--font-brush); font-size: 0.82rem; cursor: pointer; }
-  .turn-btn:disabled { opacity: 0.32; cursor: default; }
+  .turn-btn {
+    background: none;
+    border: none;
+    font-family: var(--font-brush);
+    font-size: 0.78rem;
+    color: var(--ink-primary);
+    cursor: pointer;
+    padding: 2px 4px;
+  }
 
-  .sealed-state { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--ink-muted); text-align: center; }
-  .sealed-state span { font-family: var(--font-brush); font-size: 2.2rem; color: var(--vermilion); }
+  .turn-btn:hover:not(:disabled) { color: var(--vermilion); }
+  .turn-btn:disabled { opacity: 0.34; cursor: default; }
 
-  /* Snappy 2.5D Page-Turn Leaf Sweep (Zero Three.js lag!) */
+  .leaf-num, .leaf-count { font-family: var(--font-mono); font-size: 0.62rem; color: var(--ink-muted); }
+
   .turn-leaf-anim {
     position: absolute;
     top: 0;
     bottom: 0;
     width: 50%;
-    background-color: var(--paper-base);
-    background-image: linear-gradient(90deg, rgba(24, 15, 8, 0.16), transparent 22%, rgba(24, 15, 8, 0.08));
     pointer-events: none;
-    z-index: 10;
-    box-shadow: 0 0 28px rgba(18, 11, 5, 0.28);
+    z-index: 20;
+    background: linear-gradient(90deg, rgba(244, 236, 218, 0.94), rgba(226, 212, 186, 0.88));
+    box-shadow: 0 0 28px rgba(24, 15, 8, 0.34);
   }
 
   .turn-leaf-anim.next {
     right: 0;
     transform-origin: left center;
-    animation: turnNext 0.28s cubic-bezier(0.32, 0.04, 0.22, 1) forwards;
+    animation: turnNext 0.25s ease-in-out forwards;
   }
 
   .turn-leaf-anim.prev {
     left: 0;
     transform-origin: right center;
-    animation: turnPrev 0.28s cubic-bezier(0.32, 0.04, 0.22, 1) forwards;
+    animation: turnPrev 0.25s ease-in-out forwards;
   }
 
   @keyframes turnNext {
-    from { transform: rotateY(0deg); opacity: 0.96; }
-    to { transform: rotateY(-172deg); opacity: 0.2; }
+    from { transform: rotateY(0deg); opacity: 0.9; }
+    to { transform: rotateY(-165deg); opacity: 0; }
   }
 
   @keyframes turnPrev {
-    from { transform: rotateY(0deg); opacity: 0.96; }
-    to { transform: rotateY(172deg); opacity: 0.2; }
+    from { transform: rotateY(0deg); opacity: 0.9; }
+    to { transform: rotateY(165deg); opacity: 0; }
   }
 
-  /* Compact Popovers */
   .mini-scrim {
     position: fixed;
     inset: 0;
-    z-index: 40;
-    background: rgba(18, 12, 8, 0.22);
+    z-index: 50;
+    background: rgba(14, 10, 14, 0.42);
     display: grid;
     place-items: center;
     padding: 20px;
   }
 
   .mini-popover {
-    width: min(440px, 90vw);
+    width: min(410px, 90vw);
     background-color: #f4ecdc;
     background-image: url('/assets/materials/soft_washi_albedo.jpg');
     background-size: cover;
-    border: 1.4px solid #473322;
-    border-radius: 6px;
+    border: 2px solid #17120e;
     padding: 14px 16px;
-    box-shadow: 0 22px 54px rgba(14, 9, 5, 0.38);
+    box-shadow: 6px 6px 0 rgba(14, 9, 6, 0.42);
+    color: #211913;
     display: flex;
     flex-direction: column;
     gap: 10px;
-    color: #211913;
   }
 
-  .mini-popover.art-pop { width: min(520px, 92vw); }
-  .mp-head { display: flex; justify-content: space-between; align-items: center; }
-  .mp-head strong { font-family: var(--font-brush); font-size: 1rem; font-weight: 400; }
-  .mp-head button { width: 24px; height: 24px; background: none; border: 1px solid rgba(56, 40, 26, 0.3); border-radius: 3px; cursor: pointer; }
-  .mp-kicker { font-family: var(--font-mono); font-size: 0.58rem; letter-spacing: 0.14em; color: #6c5742; }
+  .mini-popover.art-pop {
+    width: min(580px, 92vw);
+    background: #17141d;
+    background-image: none;
+    border: 2.5px solid #0f0c14;
+    outline: 1.5px solid rgba(224, 184, 114, 0.52);
+    outline-offset: -4px;
+    color: #f5ead4;
+  }
 
-  .mp-art-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 7px; }
+  .mini-popover.more-pop { width: min(440px, 92vw); }
+
+  .mp-head { display: flex; justify-content: space-between; align-items: center; }
+  .mp-head strong { font-family: var(--font-brush); font-size: 0.96rem; font-weight: 400; }
+  .art-pop .mp-head strong { color: #f2d9a4; }
+  .mp-head button { width: 24px; height: 24px; background: none; border: 1.5px solid currentColor; color: inherit; cursor: pointer; }
+
+  .mp-art-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+
   .mp-art-btn {
-    background: rgba(255, 251, 242, 0.72);
-    border: 1px solid rgba(56, 40, 26, 0.22);
-    border-radius: 4px;
-    padding: 6px 4px;
+    background: #110f16;
+    border: 1.5px solid rgba(224, 184, 114, 0.28);
+    padding: 4px;
     display: flex;
     flex-direction: column;
-    align-items: center;
+    align-items: stretch;
     gap: 3px;
     cursor: pointer;
-    color: #211913;
+    color: #f5ead4;
+    text-align: left;
   }
-  .mp-art-btn img { width: 48px; height: 48px; object-fit: contain; image-rendering: pixelated; }
-  .mp-art-btn span { font-size: 0.62rem; text-align: center; }
-  .mp-art-btn.selected { border-color: #a63326; background: rgba(166, 51, 38, 0.1); }
 
-  .mp-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .mp-art-btn img { width: 100%; height: 60px; object-fit: cover; display: block; }
+  .mp-art-title { font-family: var(--font-serif); font-size: 0.62rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mp-art-btn small { font-family: var(--font-mono); font-size: 0.5rem; color: #c2b090; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mp-art-btn.selected { border-color: #d65a4f; box-shadow: 0 0 0 1px #d65a4f; }
+
+  .mp-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
   .swatch-group, .side-group { display: flex; gap: 5px; }
-  .sw { padding: 3px 8px; border: 1px solid rgba(56, 40, 26, 0.3); border-radius: 3px; font-size: 0.7rem; text-transform: capitalize; cursor: pointer; }
+
+  .sw {
+    border: 1.5px solid rgba(40, 28, 18, 0.32);
+    padding: 3px 7px;
+    font-size: 0.66rem;
+    cursor: pointer;
+    text-transform: capitalize;
+  }
+
   .sw.ochre { background: #ebd7ad; }
-  .sw.blush { background: #e8c7be; }
-  .sw.sage { background: #d2dcc4; }
-  .sw.indigo { background: #cad4de; }
-  .sw.on { outline: 2px solid #a63326; }
+  .sw.blush { background: #ebc8c6; }
+  .sw.sage { background: #c4d6c6; }
+  .sw.indigo { background: #c4d0e0; }
+  .sw.on { border-color: #17120e; font-weight: 700; }
 
   .mini-popover textarea {
     width: 100%;
-    background: rgba(255, 252, 244, 0.88);
-    border: 1px solid rgba(56, 40, 26, 0.3);
-    border-radius: 4px;
+    border: 1.5px solid #2b1f16;
+    background: rgba(255, 252, 245, 0.88);
     padding: 7px 9px;
     font-family: var(--font-serif);
     font-size: 0.82rem;
@@ -1376,52 +1462,64 @@
 
   .mp-submit {
     align-self: flex-end;
-    background: #2b1f16;
+    background: #1f1712;
     color: #f6ebd6;
-    border: none;
-    border-radius: 4px;
+    border: 1.5px solid #140e0a;
     padding: 6px 14px;
     font-family: var(--font-brush);
-    font-size: 0.8rem;
+    font-size: 0.82rem;
     cursor: pointer;
   }
 
+  .mp-submit:hover { background: #a83226; }
+
+  .mp-kicker { font-family: var(--font-mono); font-size: 0.58rem; letter-spacing: 0.12em; color: #6e5a46; }
   .paper-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+
   .paper-opt {
     display: flex;
     align-items: center;
     gap: 8px;
+    background: rgba(255, 251, 242, 0.78);
+    border: 1.5px solid rgba(40, 28, 18, 0.28);
     padding: 6px 8px;
-    background: rgba(255, 251, 242, 0.7);
-    border: 1px solid rgba(56, 40, 26, 0.24);
-    border-radius: 4px;
     cursor: pointer;
-    color: #211913;
     font-family: var(--font-serif);
-    font-size: 0.74rem;
-    text-align: left;
+    font-size: 0.76rem;
+    color: #211913;
   }
-  .paper-opt.selected { border-color: #a63326; background: rgba(166, 51, 38, 0.08); }
-  .paper-dot { width: 34px; height: 26px; border: 1.2px solid; border-radius: 3px; display: grid; place-items: center; font-family: var(--font-brush); font-size: 0.7rem; flex-shrink: 0; }
+
+  .paper-opt.selected { border-color: #a83226; background: rgba(168, 50, 38, 0.08); }
+
+  .paper-dot {
+    width: 24px;
+    height: 24px;
+    border: 1.5px solid;
+    display: grid;
+    place-items: center;
+    font-family: var(--font-brush);
+    font-size: 0.8rem;
+  }
 
   .ritual-actions { display: flex; flex-direction: column; gap: 8px; }
-  .capsule-row, .burn-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 0.74rem; }
-  .burn-row label { display: flex; align-items: center; gap: 5px; accent-color: #a63326; }
+  .capsule-row, .burn-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 0.76rem; }
+  .burn-row label { display: flex; align-items: center; gap: 5px; }
 
   .lightbox-card {
-    max-width: 82vw;
-    max-height: 82vh;
-    background: #faf5e8;
-    border: 1.5px solid #3c2918;
-    border-radius: 6px;
+    max-width: 86vw;
+    max-height: 86vh;
+    background: #17141d;
+    border: 2.5px solid #0e0b12;
+    outline: 1.5px solid rgba(224, 184, 114, 0.5);
+    outline-offset: -4px;
     padding: 10px;
     display: flex;
     flex-direction: column;
     gap: 8px;
-    box-shadow: 0 26px 64px rgba(10, 6, 3, 0.55);
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
   }
 
-  .lightbox-card img { max-width: 76vw; max-height: 68vh; object-fit: contain; border-radius: 2px; }
-  .lb-bar { display: flex; justify-content: space-between; align-items: center; font-family: var(--font-brush); font-size: 0.88rem; color: #211913; }
-  .lb-bar button { background: #2b1f16; color: #f6ebd6; border: none; border-radius: 4px; padding: 4px 12px; font-family: var(--font-brush); cursor: pointer; }
+  .lightbox-card img { max-width: 80vw; max-height: 74vh; object-fit: contain; display: block; }
+  .lb-bar { display: flex; justify-content: space-between; align-items: center; color: #f4e8d2; font-family: var(--font-mono); font-size: 0.74rem; }
+  .lb-bar button { background: #a83226; color: #fff; border: 1.5px solid #140e0a; padding: 3px 10px; cursor: pointer; }
 </style>

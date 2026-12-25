@@ -541,13 +541,14 @@ export async function createSpreadEntry(
 }
 
 export async function saveSpreadEntry(entry: SpreadEntry): Promise<SpreadBundle> {
+  const plainEntry = JSON.parse(JSON.stringify(entry)) as SpreadEntry;
   if (!isTauriRuntime()) {
     const updated: SpreadEntry = {
-      ...structuredClone(entry),
-      version: entry.version + 1,
+      ...plainEntry,
+      version: plainEntry.version + 1,
       updated_at: new Date().toISOString(),
     };
-    const idx = mockState.entries.findIndex((e) => e.id === entry.id);
+    const idx = mockState.entries.findIndex((e) => e.id === plainEntry.id);
     if (idx >= 0) {
       mockState.entries[idx] = updated;
     } else {
@@ -561,7 +562,7 @@ export async function saveSpreadEntry(entry: SpreadEntry): Promise<SpreadBundle>
         .map((a) => structuredClone(a)),
     };
   }
-  return invoke<SpreadBundle>('save_spread_entry', { entry });
+  return invoke<SpreadBundle>('save_spread_entry', { entry: plainEntry });
 }
 
 export async function addAttachment(req: AddAttachmentRequest): Promise<Attachment> {

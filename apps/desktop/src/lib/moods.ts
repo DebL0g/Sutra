@@ -1,187 +1,124 @@
-/**
- * Everyday Real-Life Moods & Okami x Eastward Edo Animal/Nature Artwork Catalog.
- * Zero ASCII, zero clunky stamps — 1-click moods normal people actually use every day!
- */
-import type { EmotionKind } from './bridge';
+import type { EmotionKind, EmotionWeight } from './bridge';
+import type { EdoArtId } from './edoArtCatalog';
 
-export type EdoArtId =
-  | 'dragon'
-  | 'dog'
-  | 'cat'
-  | 'bunny'
-  | 'leopard'
-  | 'wave'
-  | 'tiger'
-  | 'birds'
-  | 'kitsune'
-  | 'yokai';
+export type EverydayMoodId =
+  | 'great'
+  | 'good'
+  | 'calm'
+  | 'okay'
+  | 'tired'
+  | 'not_good'
+  | 'rough';
 
-export interface EdoArtworkSpec {
-  id: EdoArtId;
-  name: string;
-  kanji: string;
-  ditherUrl: string;
-  badgeUrl: string;
-  accentHex: string;
-}
-
-export interface EverydayMoodSpec {
-  id: string;
-  emotion: EmotionKind;
+export interface EverydayMood {
+  id: EverydayMoodId;
   label: string;
   shortLabel: string;
+  kanji: string;
   hint: string;
+  swatch: string;
   artId: EdoArtId;
+  backendEmotion: EmotionKind;
+  defaultIntensity: number;
+  energy: number;
+  calm: number;
 }
 
-export const EDO_ARTWORKS: Record<EdoArtId, EdoArtworkSpec> = {
-  dragon: {
-    id: 'dragon',
-    name: 'Cloud Dragon',
-    kanji: '雲龍',
-    ditherUrl: '/assets/hd2d/art_dragon.png',
-    badgeUrl: '/assets/hd2d/badge_dragon.png',
-    accentHex: '#a63326',
-  },
-  dog: {
-    id: 'dog',
-    name: 'Shiba Inu',
-    kanji: '柴犬',
-    ditherUrl: '/assets/hd2d/art_dog.png',
-    badgeUrl: '/assets/hd2d/badge_dog.png',
-    accentHex: '#b4622e',
-  },
-  cat: {
-    id: 'cat',
-    name: 'Sleeping Cat',
-    kanji: '眠猫',
-    ditherUrl: '/assets/hd2d/art_cat.png',
-    badgeUrl: '/assets/hd2d/badge_cat.png',
-    accentHex: '#8d3a2c',
-  },
-  bunny: {
-    id: 'bunny',
-    name: 'Moon Bunny',
-    kanji: '白兎',
-    ditherUrl: '/assets/hd2d/art_bunny.png',
-    badgeUrl: '/assets/hd2d/badge_bunny.png',
-    accentHex: '#4f6270',
-  },
-  leopard: {
-    id: 'leopard',
-    name: 'Snow Leopard',
-    kanji: '雪豹',
-    ditherUrl: '/assets/hd2d/art_leopard.png',
-    badgeUrl: '/assets/hd2d/badge_leopard.png',
-    accentHex: '#3f5362',
-  },
-  wave: {
-    id: 'wave',
-    name: 'Great Wave',
-    kanji: '浪裏',
-    ditherUrl: '/assets/hd2d/art_wave.png',
-    badgeUrl: '/assets/hd2d/badge_wave.png',
-    accentHex: '#2f4d66',
-  },
-  tiger: {
-    id: 'tiger',
-    name: 'Bamboo Tiger',
-    kanji: '竹虎',
-    ditherUrl: '/assets/hd2d/art_tiger.png',
-    badgeUrl: '/assets/hd2d/badge_tiger.png',
-    accentHex: '#a33224',
-  },
-  birds: {
-    id: 'birds',
-    name: 'Pine & Crane',
-    kanji: '松鶴',
-    ditherUrl: '/assets/hd2d/art_birds.png',
-    badgeUrl: '/assets/hd2d/badge_birds.png',
-    accentHex: '#48604a',
-  },
-  kitsune: {
-    id: 'kitsune',
-    name: 'Kitsune Foxfire',
-    kanji: '狐火',
-    ditherUrl: '/assets/hd2d/art_kitsune.png',
-    badgeUrl: '/assets/hd2d/badge_kitsune.png',
-    accentHex: '#b33827',
-  },
-  yokai: {
-    id: 'yokai',
-    name: 'Lantern Yōkai',
-    kanji: '百鬼',
-    ditherUrl: '/assets/hd2d/art_yokai.png',
-    badgeUrl: '/assets/hd2d/badge_yokai.png',
-    accentHex: '#9d3629',
-  },
-};
-
-export const EDO_ARTWORK_LIST: EdoArtworkSpec[] = Object.values(EDO_ARTWORKS);
-
-/**
- * Seven everyday human moods normal people actually use when journaling.
- */
-export const EVERYDAY_MOODS: EverydayMoodSpec[] = [
+export const EVERYDAY_MOODS: EverydayMood[] = [
   {
     id: 'great',
-    emotion: 'joy',
     label: 'Great',
     shortLabel: 'Great',
-    hint: 'A really good day',
-    artId: 'dragon',
+    kanji: '晴',
+    hint: 'Bright & energized',
+    swatch: '#c8553d',
+    artId: 'red_fuji',
+    backendEmotion: 'joy',
+    defaultIntensity: 88,
+    energy: 88,
+    calm: 74,
   },
   {
     id: 'good',
-    emotion: 'gratitude',
     label: 'Good',
     shortLabel: 'Good',
-    hint: 'Warm & going well',
-    artId: 'dog',
+    kanji: '和',
+    hint: 'Warm & upbeat',
+    swatch: '#c98842',
+    artId: 'cherry_bullfinch',
+    backendEmotion: 'gratitude',
+    defaultIntensity: 78,
+    energy: 74,
+    calm: 78,
   },
   {
     id: 'calm',
-    emotion: 'serenity',
     label: 'Calm',
     shortLabel: 'Calm',
+    kanji: '静',
     hint: 'Peaceful & steady',
-    artId: 'cat',
+    swatch: '#4f7a6d',
+    artId: 'asakusa_cat',
+    backendEmotion: 'serenity',
+    defaultIntensity: 80,
+    energy: 58,
+    calm: 90,
   },
   {
     id: 'okay',
-    emotion: 'quiet_hope',
     label: 'Okay-ish',
     shortLabel: 'Okay-ish',
-    hint: 'Neutral / ordinary',
-    artId: 'bunny',
+    kanji: '平',
+    hint: 'Mixed or neutral',
+    swatch: '#787266',
+    artId: 'tea_spirit',
+    backendEmotion: 'quiet_hope',
+    defaultIntensity: 55,
+    energy: 52,
+    calm: 60,
   },
   {
     id: 'tired',
-    emotion: 'exhaustion',
     label: 'Tired',
     shortLabel: 'Tired',
-    hint: 'Low energy / drained',
-    artId: 'leopard',
+    kanji: '眠',
+    hint: 'Drained & low battery',
+    swatch: '#576880',
+    artId: 'snowy_gorge',
+    backendEmotion: 'exhaustion',
+    defaultIntensity: 74,
+    energy: 28,
+    calm: 52,
   },
   {
     id: 'not_good',
-    emotion: 'melancholy',
-    label: 'Not So Good',
+    label: 'Not Good',
     shortLabel: 'Not Good',
-    hint: 'Heavy or off',
-    artId: 'wave',
+    kanji: '雨',
+    hint: 'Heavy or down',
+    swatch: '#3a5772',
+    artId: 'shin_ohashi_rain',
+    backendEmotion: 'melancholy',
+    defaultIntensity: 76,
+    energy: 36,
+    calm: 38,
   },
   {
     id: 'rough',
-    emotion: 'quiet_anger',
-    label: 'Rough Day',
+    label: 'Rough',
     shortLabel: 'Rough',
-    hint: 'Hard or frustrating',
-    artId: 'tiger',
+    kanji: '嵐',
+    hint: 'Overwhelmed or tough',
+    swatch: '#8f2d28',
+    artId: 'storm_fuji',
+    backendEmotion: 'grief',
+    defaultIntensity: 82,
+    energy: 34,
+    calm: 22,
   },
 ];
 
-export const QUICK_CONTEXT_TAGS = [
+export const QUICK_CONTEXT_TAGS: string[] = [
   'grateful',
   'cozy',
   'busy',
@@ -190,65 +127,21 @@ export const QUICK_CONTEXT_TAGS = [
   'anxious',
   'inspired',
   'lonely',
-] as const;
+];
 
-export function moodFromEmotions(emotions: Array<{ kind: EmotionKind }>): EverydayMoodSpec {
-  for (const emo of emotions) {
-    const found = EVERYDAY_MOODS.find((m) => m.emotion === emo.kind);
-    if (found) return found;
+export function moodFromEmotions(emotions: EmotionWeight[]): EverydayMood {
+  if (!emotions || emotions.length === 0) return EVERYDAY_MOODS[2];
+  const primary = [...emotions].sort((a, b) => b.intensity - a.intensity)[0];
+  const byCustom = EVERYDAY_MOODS.find(
+    (m) => primary.label && primary.label.toLowerCase() === m.label.toLowerCase(),
+  );
+  if (byCustom) return byCustom;
+  const byKind = EVERYDAY_MOODS.find((m) => m.backendEmotion === primary.kind);
+  if (byKind) return byKind;
+  if (primary.kind === 'wonder' || primary.kind === 'clarity') return EVERYDAY_MOODS[1];
+  if (primary.kind === 'anxiety' || primary.kind === 'restless' || primary.kind === 'quiet_anger') {
+    return EVERYDAY_MOODS[6];
   }
-  return EVERYDAY_MOODS[2]; // default Calm (Sleeping Cat)
-}
-
-const COVER_ART_STORAGE_KEY = 'sutra_book_cover_art_v1';
-const ENTRY_ART_STORAGE_KEY = 'sutra_entry_art_v1';
-
-const DEFAULT_BOOK_COVERS: EdoArtId[] = ['tiger', 'leopard', 'dragon', 'cat', 'wave', 'birds', 'kitsune'];
-
-function readMap(key: string): Record<string, EdoArtId> {
-  if (typeof window === 'undefined' || !window.localStorage) return {};
-  try {
-    const raw = window.localStorage.getItem(key);
-    return raw ? (JSON.parse(raw) as Record<string, EdoArtId>) : {};
-  } catch {
-    return {};
-  }
-}
-
-function writeMap(key: string, map: Record<string, EdoArtId>) {
-  if (typeof window === 'undefined' || !window.localStorage) return;
-  try {
-    window.localStorage.setItem(key, JSON.stringify(map));
-  } catch {
-    // ignore storage quota errors
-  }
-}
-
-export function getBookCoverArt(bookId: string, fallbackIndex = 0): EdoArtId {
-  const map = readMap(COVER_ART_STORAGE_KEY);
-  const stored = map[bookId];
-  if (stored && stored in EDO_ARTWORKS) return stored;
-  return DEFAULT_BOOK_COVERS[fallbackIndex % DEFAULT_BOOK_COVERS.length];
-}
-
-export function setBookCoverArt(bookId: string, artId: EdoArtId): void {
-  const map = readMap(COVER_ART_STORAGE_KEY);
-  map[bookId] = artId;
-  writeMap(COVER_ART_STORAGE_KEY, map);
-}
-
-export function getEntryCustomArt(entryId: string): EdoArtId | null {
-  const map = readMap(ENTRY_ART_STORAGE_KEY);
-  const stored = map[entryId];
-  return stored && stored in EDO_ARTWORKS ? stored : null;
-}
-
-export function setEntryCustomArt(entryId: string, artId: EdoArtId | null): void {
-  const map = readMap(ENTRY_ART_STORAGE_KEY);
-  if (artId) {
-    map[entryId] = artId;
-  } else {
-    delete map[entryId];
-  }
-  writeMap(ENTRY_ART_STORAGE_KEY, map);
+  if (primary.kind === 'longing') return EVERYDAY_MOODS[5];
+  return EVERYDAY_MOODS[2];
 }

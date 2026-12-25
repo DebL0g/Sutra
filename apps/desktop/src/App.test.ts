@@ -3,23 +3,23 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import App from './App.svelte';
 import { resetMockState } from './lib/bridge';
 
-describe('SUTRA HD-2D — Semi-3D Book, Everyday Moods, Photo Memories & Spine-Out Library Shelf', () => {
+describe('SUTRA HD-2D — Okami x Eastward x Octopath Semi-3D Book, High-Render Edo ASCII & Diorama Shelf', () => {
   beforeEach(() => {
     resetMockState();
     window.localStorage?.clear();
   });
 
-  it('opens the Semi-3D cover, picks everyday moods, pins a margin note slip, and changes page Edo artwork', async () => {
+  it('opens the Semi-3D cover with High-Render Edo ASCII art, picks everyday moods, and pins a margin note slip', async () => {
     render(App);
 
     expect(await screen.findByRole('heading', { name: 'Daily Chronicle' })).toBeTruthy();
 
-    // Pick Snow Leopard cover art directly on the floating cover
+    // Pick Cat in Crimson Silk high-render ASCII cover directly on the floating book
     await fireEvent.click(screen.getByRole('button', { name: 'Choose Cover Art' }));
-    await fireEvent.click(screen.getByRole('button', { name: 'Snow Leopard' }));
+    await fireEvent.click(screen.getByRole('button', { name: /Cat in Crimson Silk/i }));
 
     // Unclasp & open the Semi-3D book
-    await fireEvent.click(screen.getByRole('button', { name: /Unclasp & Open/i }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Unclasp and open book' }));
 
     await waitFor(
       () => {
@@ -31,7 +31,7 @@ describe('SUTRA HD-2D — Semi-3D Book, Everyday Moods, Photo Memories & Spine-O
 
     expect(screen.getByDisplayValue('Plum Blossoms at Dusk')).toBeTruthy();
 
-    // 1-click Everyday Mood selection (no clunky stamps!)
+    // 1-click Everyday Mood selection (crisp kanji chop buttons)
     const goodMood = screen.getByRole('radio', { name: 'Good' });
     await fireEvent.click(goodMood);
     expect(goodMood.getAttribute('aria-checked')).toBe('true');
@@ -51,26 +51,26 @@ describe('SUTRA HD-2D — Semi-3D Book, Everyday Moods, Photo Memories & Spine-O
     expect(await screen.findByText('Watch the plum trees at sunrise.')).toBeTruthy();
   });
 
-  it('uses the Spine-Out Library Shelf with Bonsai & Cat, binds a new volume, flips pages, searches via Ribbon, and switches paper tones', async () => {
+  it('uses the Octopath 2.5D Diorama Library Shelf, binds a new volume with ASCII cover, flips spreads, searches via Ribbon, and switches paper tones', async () => {
     render(App);
     await screen.findByRole('heading', { name: 'Daily Chronicle' });
 
-    await fireEvent.click(screen.getByRole('button', { name: 'Library Shelf' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Open Library Shelf' }));
     expect(await screen.findByRole('heading', { name: 'SUTRA Library' })).toBeTruthy();
     expect(screen.getByText('Andon Evening Scroll')).toBeTruthy();
 
-    // Bind a brand-new volume with chosen Edo Cover Art
+    // Bind a brand-new volume with chosen High-Render Edo ASCII cover
     await fireEvent.click(screen.getByRole('button', { name: /Bind New Volume/i }));
     await fireEvent.input(screen.getByPlaceholderText('e.g. Autumn Reflections'), {
       target: { value: 'Kyoto Tea Diary' },
     });
-    await fireEvent.click(screen.getByRole('button', { name: 'Sleeping Cat' }));
+    await fireEvent.click(screen.getByRole('button', { name: /Red Fuji at Dawn/i }));
     await fireEvent.click(screen.getByRole('button', { name: /Bind Volume onto Shelf/i }));
     expect(await screen.findByRole('heading', { name: 'Kyoto Tea Diary' })).toBeTruthy();
 
-    // Open Daily Chronicle directly from the spine-out shelf
-    await fireEvent.click(screen.getByRole('button', { name: 'Library Shelf' }));
-    await fireEvent.click(await screen.findByRole('button', { name: 'Open Daily Chronicle' }));
+    // Open Daily Chronicle directly from the spine-out diorama shelf
+    await fireEvent.click(screen.getByRole('button', { name: 'Open Library Shelf' }));
+    await fireEvent.click(await screen.findByRole('button', { name: 'Open Daily Chronicle directly' }));
 
     await waitFor(
       () => {
@@ -89,7 +89,7 @@ describe('SUTRA HD-2D — Semi-3D Book, Everyday Moods, Photo Memories & Spine-O
     );
 
     // Search via the Crimson Silk Ribbon Index & Search popover
-    await fireEvent.click(screen.getByRole('button', { name: 'Open Index and Search' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Pull Silk Ribbon for Index and Search' }));
     const searchInput = await screen.findByLabelText('Search journal entries');
     await fireEvent.input(searchInput, { target: { value: 'hojicha' } });
     await fireEvent.submit(searchInput.closest('form')!);
