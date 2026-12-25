@@ -17,6 +17,7 @@
     setBookCoverArt,
     type EdoArtId,
   } from './lib/edoArtCatalog';
+  import { applyInkFont, getSavedInkFont } from './lib/inkFonts';
   import Hd2dAtmosphere from './components/Hd2dAtmosphere.svelte';
   import Semi3DCover from './components/Semi3DCover.svelte';
   import Semi3DOpenBook from './components/Semi3DOpenBook.svelte';
@@ -74,6 +75,7 @@
   }
 
   onMount(async () => {
+    applyInkFont(getSavedInkFont());
     try {
       const loadedBooks = await bridge.listBooks();
       books = loadedBooks;

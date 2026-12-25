@@ -460,10 +460,10 @@
 
   .daisen-kicker {
     display: block;
-    font-family: var(--font-mono);
-    font-size: 0.56rem;
+    font-family: var(--font-pixel);
+    font-size: 0.54rem;
     color: #a83226;
-    letter-spacing: 0.14em;
+    letter-spacing: 0.1em;
     font-weight: 700;
   }
 

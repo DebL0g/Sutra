@@ -123,12 +123,16 @@ async function main() {
     await page.screenshot({ path: path.join(OUT_DIR, '04-hd2d-photo-high-render-ascii.png') });
     console.log('✓ Captured 04-hd2d-photo-high-render-ascii.png');
 
-    // 5. Switch Photo to Washi Polaroid, pick "Calm" (Window Cat at Asakusa) & switch paper to Andon Oil-Lamp!
+    // 5. Switch Photo to Washi Polaroid, pick "Calm" (Window Cat at Asakusa), switch paper to Andon Oil-Lamp & preview Ink Font picker!
     await page.hover('.photo-memory-card');
     await page.click('.photo-memory-card button:has-text("ASCII")');
     await page.click('button[role="radio"]:has-text("Calm")');
     await page.click('button[aria-label="Paper and folio options"]');
     await page.click('button.paper-opt:has-text("Andon Oil-Lamp")');
+    await page.waitForTimeout(260);
+    await page.screenshot({ path: path.join(OUT_DIR, '05a-hd2d-ink-font-switcher.png') });
+    console.log('✓ Captured 05a-hd2d-ink-font-switcher.png');
+    await page.click('button.paper-opt:has-text("Sumi Brush")');
     await page.click('button[aria-label="Close Options"]');
     await page.waitForTimeout(380);
     await page.screenshot({ path: path.join(OUT_DIR, '05-hd2d-photo-polaroid-andon.png') });

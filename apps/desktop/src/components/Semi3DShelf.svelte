@@ -849,7 +849,7 @@
       5px 10px 20px rgba(8, 5, 3, 0.65);
   }
 
-  .vol-num { font-family: var(--font-mono); font-size: 0.54rem; color: rgba(242, 218, 170, 0.88); letter-spacing: 0.08em; }
+  .vol-num { font-family: var(--font-pixel); font-size: 0.48rem; color: rgba(242, 218, 170, 0.9); letter-spacing: 0.06em; }
   .spine-band { width: 100%; height: 4px; background: linear-gradient(180deg, rgba(255, 232, 194, 0.3), rgba(10, 6, 4, 0.65)); }
 
   .spine-daisen {

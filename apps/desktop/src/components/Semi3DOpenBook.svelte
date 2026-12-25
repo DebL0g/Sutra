@@ -25,6 +25,12 @@
   } from '../lib/moods';
   import { fileToCompactDataUrl, type PhotoRenderStyle } from '../lib/photoMemories';
   import {
+    applyInkFont,
+    getSavedInkFont,
+    INK_FONT_LIST,
+    type InkFontId,
+  } from '../lib/inkFonts';
+  import {
     isSoundEnabled,
     playHankoStampSound,
     playPaperTurnSound,
@@ -99,6 +105,13 @@
   let flapOpen = $state(false);
   let capsuleDays = $state(7);
   let burnHardWipe = $state(false);
+  let activeInkFont = $state<InkFontId>(getSavedInkFont());
+
+  function selectInkFont(id: InkFontId): void {
+    playPaperTurnSound();
+    activeInkFont = id;
+    applyInkFont(id);
+  }
 
   let photoInputEl: HTMLInputElement | undefined = $state();
   let photoTargetSide = $state<SpreadSide>('left_day');
@@ -783,8 +796,22 @@
                 class={['paper-opt', book.theme === item.id && 'selected']}
                 onclick={() => onChangeTheme(item.id)}
               >
-                <span class="paper-dot" style="background: {item.paperBase}; border-color: {item.vermilion};">{item.kanji}</span>
+                <span class="paper-dot" style="background: {item.paperBase}; border-color: {item.vermilion};">{item.kanji.slice(0, 1)}</span>
                 <span>{item.name}</span>
+              </button>
+            {/each}
+          </div>
+
+          <span class="mp-kicker">INK FONT</span>
+          <div class="paper-grid">
+            {#each INK_FONT_LIST as font (font.id)}
+              <button
+                type="button"
+                class={['paper-opt', activeInkFont === font.id && 'selected']}
+                onclick={() => selectInkFont(font.id)}
+              >
+                <span class="paper-dot font-dot" style="font-family: {font.brushStack};">{font.kanji}</span>
+                <span style="font-family: {font.proseStack};">{font.name}</span>
               </button>
             {/each}
           </div>
@@ -1473,8 +1500,9 @@
 
   .mp-submit:hover { background: #a83226; }
 
-  .mp-kicker { font-family: var(--font-mono); font-size: 0.58rem; letter-spacing: 0.12em; color: #6e5a46; }
+  .mp-kicker { font-family: var(--font-pixel); font-size: 0.52rem; letter-spacing: 0.1em; color: #6e5a46; }
   .paper-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  .font-dot { background: #f8f0df; border-color: #2b1f16; color: #1c1510; }
 
   .paper-opt {
     display: flex;

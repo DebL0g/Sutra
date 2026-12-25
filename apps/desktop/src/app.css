@@ -1,7 +1,8 @@
 :root {
-  --font-brush: 'Yuji Syuku', 'Kaisei Tokumin', 'Yu Mincho', Georgia, serif;
-  --font-serif: 'Kaisei Tokumin', 'Yuji Syuku', 'Yu Mincho', Georgia, serif;
-  --font-mono: 'Cascadia Mono', 'JetBrains Mono', Consolas, monospace;
+  --font-brush: 'Yuji Boku', 'Yuji Syuku', 'Kaisei Decol', Georgia, serif;
+  --font-serif: 'Klee One', 'Kaisei Decol', 'Kaisei Tokumin', Georgia, serif;
+  --font-pixel: 'Silkscreen', 'DotGothic16', Consolas, monospace;
+  --font-mono: 'DotGothic16', 'Cascadia Mono', Consolas, monospace;
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
