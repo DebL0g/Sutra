@@ -25,10 +25,10 @@ describe('SUTRA 3D — Held Book, Floating Workshop Popup, Ribbon Index & Spine-
 
     expect(screen.getByDisplayValue('Plum Blossoms at Dusk')).toBeTruthy();
 
-    // Open Floating Workshop popup & stamp Warm Joy (Winter Plum) ultra-high-render dual-tone ASCII woodblock
+    // Open Floating Workshop popup & stamp Warm Joy (Lantern Yōkai) ultra-high-render dual-tone ASCII woodblock
     await fireEvent.click(screen.getByRole('button', { name: /朱 Workshop/i }));
     expect(await screen.findByRole('dialog', { name: 'SUTRA Ink & Stamp Workshop' })).toBeTruthy();
-    await fireEvent.click(screen.getByRole('button', { name: /Warm Joy \(Winter Plum\)/i }));
+    await fireEvent.click(screen.getByRole('button', { name: /Warm Joy \(Lantern Yōkai\)/i }));
 
     // Switch to Etch & Paste inside the popup and pin a Torn Slip
     await fireEvent.click(screen.getByRole('button', { name: /貼 Etch & Paste/i }));

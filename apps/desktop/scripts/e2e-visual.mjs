@@ -53,16 +53,10 @@ async function assertWebGlAsciiRendered(page, selector) {
     const pixels = new Uint8Array(w * h * 4);
     gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
 
-    const bgR = pixels[0];
-    const bgG = pixels[1];
-    const bgB = pixels[2];
+    // Transparent premultiplied WebGL2 ink shader: verify genuine inked pixels (alpha > 36)!
     let inked = 0;
     for (let i = 0; i < pixels.length; i += 16) {
-      const diff =
-        Math.abs(pixels[i] - bgR) +
-        Math.abs(pixels[i + 1] - bgG) +
-        Math.abs(pixels[i + 2] - bgB);
-      if (diff > 36) inked++;
+      if (pixels[i + 3] > 36) inked++;
     }
     return { ok: inked > 120, width: w, height: h, inkedSamples: inked };
   }, selector);
@@ -101,66 +95,71 @@ async function main() {
     });
     const page = await context.newPage();
 
-    page.on('pageerror', (err) => errors.push(`pageerror: ${err.message}`));
+    page.on('pageerror', (err) => {
+      console.error(`[pageerror] ${err.message}`);
+      errors.push(`pageerror: ${err.message}`);
+    });
     page.on('console', (msg) => {
-      if (msg.type() === 'error') errors.push(`console.error: ${msg.text()}`);
+      if (msg.type() === 'error') {
+        console.error(`[console.error] ${msg.text()}`);
+        errors.push(`console.error: ${msg.text()}`);
+      }
       if (msg.type() === 'warning') console.warn(`[browser warn] ${msg.text()}`);
     });
 
     await page.goto(url, { waitUntil: 'networkidle' });
 
-    // 1. Real 3D Held Book Cover (woven cloth + stitched leather spine + brass clasp + ASCII plate)
-    await page.waitForSelector('h1:has-text("Daily Chronicle")');
-    await page.waitForTimeout(850);
-    await page.screenshot({ path: path.join(OUT_DIR, '01-3d-held-book-cover.png') });
-    console.log('✓ Captured 01-3d-held-book-cover.png');
+    // 1. Pure Floating 3D Edo Book Cover — Edo Bamboo Tiger (hand-torn deckle Washi + hemp stitching + leather spine!)
+    await page.waitForSelector('button[aria-label="Unclasp & Open"]');
+    await page.waitForTimeout(900);
+    await page.screenshot({ path: path.join(OUT_DIR, '01-3d-floating-edo-tiger-cover.png') });
+    console.log('✓ Captured 01-3d-floating-edo-tiger-cover.png');
 
-    // 2. Real 3D Hinged Cover Unfold Animation (captured mid-swing!)
+    // 2. Cycle Cover Art Style -> Ancient Edo Snow Leopard (Yuki-hyō) on the 3D Floating Book!
+    await page.click('button[aria-label="Cycle Edo Cover Art Style"]');
+    await page.waitForTimeout(450);
+    await page.screenshot({ path: path.join(OUT_DIR, '02-3d-floating-snow-leopard-cover.png') });
+    console.log('✓ Captured 02-3d-floating-snow-leopard-cover.png');
+
+    // 3. Unclasp -> Real 3D Arched & Hand-Deckled Open Spread (Transparent Ink-Soaked Tiger ASCII + Blended Stamps!)
     await page.click('button[aria-label="Unclasp & Open"]');
-    await page.waitForTimeout(360);
-    await page.screenshot({ path: path.join(OUT_DIR, '02-3d-cover-unfolding-mid.png') });
-    console.log('✓ Captured 02-3d-cover-unfolding-mid.png');
-
-    // 3. Real 3D Gently Arched Open Book Spread (ZERO right-side tabs + dual-tone Braille-ASCII stamps!)
-    await page.waitForSelector('[aria-label="Left Page: The Day"]', { timeout: 3500 });
+    await page.waitForSelector('[aria-label="Left Page: The Day"]', { timeout: 6500 });
     await page.waitForTimeout(650);
     await assertWebGlAsciiRendered(page, '.sumi-plate canvas');
-    await page.screenshot({ path: path.join(OUT_DIR, '03-3d-open-arched-spread.png') });
-    console.log('✓ Captured 03-3d-open-arched-spread.png');
+    await page.screenshot({ path: path.join(OUT_DIR, '03-3d-open-blended-ink-spread.png') });
+    console.log('✓ Captured 03-3d-open-blended-ink-spread.png');
 
-    // 4. Floating Workshop Popup (Shuniku dish + 8 Ultra-High-Render Dual-Tone Braille-ASCII Stamps!)
+    // 4. Floating Workshop Popup -> Edo Tiger, Snow Leopard, Kitsune & Lantern Yōkai Dual-Tone ASCII Stamps!
     await page.click('button.workshop-trigger');
     await page.waitForSelector('[aria-label="SUTRA Ink & Stamp Workshop"]');
-    await page.click('button[aria-label="Warm Joy (Winter Plum)"]');
+    await page.click('button[aria-label="Warm Joy (Lantern Yōkai)"]');
+    await page.click('button[aria-label="Longing (Kitsune Yōkai)"]');
     await page.waitForTimeout(350);
-    await page.screenshot({ path: path.join(OUT_DIR, '04-floating-workshop-stamps.png') });
-    console.log('✓ Captured 04-floating-workshop-stamps.png');
+    await page.screenshot({ path: path.join(OUT_DIR, '04-floating-workshop-yokai-stamps.png') });
+    console.log('✓ Captured 04-floating-workshop-yokai-stamps.png');
 
-    // 5. Floating Workshop -> Paper & Ink Gallery (Great Wave in Directional ASCII + Andon Oil-Lamp)
+    // 5. Floating Workshop -> Paper & Ink Gallery -> Kitsune & Foxfire Yōkai in Braille 8x + Andon Oil-Lamp
     await page.click('button.ws-tab:has-text("Paper & Ink")');
-    await page.click('button.sc-btn:has-text("Great Wave")');
-    await page.click('.ws-gallery-head button:has-text("ASCII")');
+    await page.click('button.sc-btn:has-text("Kitsune")');
     await page.click('button.pal-btn:has-text("Andon Oil-Lamp")');
     await page.waitForTimeout(550);
     await assertWebGlAsciiRendered(page, '.ws-gallery-canvas canvas');
-    await page.screenshot({ path: path.join(OUT_DIR, '05-workshop-ink-gallery-wave.png') });
-    console.log('✓ Captured 05-workshop-ink-gallery-wave.png');
+    await page.screenshot({ path: path.join(OUT_DIR, '05-workshop-kitsune-yokai-gallery.png') });
+    console.log('✓ Captured 05-workshop-kitsune-yokai-gallery.png');
 
-    // Close Workshop & switch back to Braille 8x, then capture REAL 3D Cylindrical Page Flip MID-CURL!
-    await page.click('.ws-gallery-head button:has-text("Braille 8×")');
+    // 6. Close Workshop & Flip Previous Folio -> Edo Snow Leopard Blended into Andon Oil-Lamp Washi!
     await page.click('button[aria-label="Close Workshop"]');
     await page.waitForTimeout(250);
     await page.click('button[aria-label="Flip to previous spread"]');
-    await page.waitForTimeout(240);
-    await page.screenshot({ path: path.join(OUT_DIR, '06-3d-page-flip-mid.png') });
-    console.log('✓ Captured 06-3d-page-flip-mid.png');
+    await page.waitForTimeout(850);
+    await assertWebGlAsciiRendered(page, '.sumi-plate canvas');
+    await page.screenshot({ path: path.join(OUT_DIR, '06-3d-snow-leopard-andon-spread.png') });
+    console.log('✓ Captured 06-3d-snow-leopard-andon-spread.png');
 
-    // Wait for flip to settle, then glide to the 3D SPINE-OUT LIBRARY SHELF & hover middle book!
-    await page.waitForTimeout(600);
+    // 7. Real 3D Spine-Out Library Shelf (hovering middle spine to slide it forward!)
     await page.click('button[aria-label="Library Shelf"]');
     await page.waitForSelector('h1:has-text("SUTRA Library")');
     await page.waitForTimeout(700);
-    // Hover over the center-left spine so Three.js raycaster physically slides it forward out of the shelf!
     await page.mouse.move(580, 410);
     await page.waitForTimeout(450);
     await page.screenshot({ path: path.join(OUT_DIR, '07-3d-spine-out-library-shelf.png') });

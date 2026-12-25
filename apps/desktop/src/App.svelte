@@ -46,7 +46,7 @@
     type PageTurnSnapshot,
     type ProjectedSpreadRect,
   } from './lib/sutra3dScene';
-  import { BOOK_THEMES, COVER_FABRICS } from './lib/themes';
+  import { BOOK_THEMES, COVER_FABRICS, SCENE_CATALOG } from './lib/themes';
 
   let mode = $state<WindowMode>('closed');
   let animatingCover = $state(false);
@@ -69,6 +69,7 @@
 
   // Shelf Hover & Bind New Volume popup state
   let hoveredShelfBookId = $state<string | null>(null);
+  let customCoverScene = $state<SumiSceneKind | null>(null);
   let creatingBook = $state(false);
   let newTitle = $state('');
   let newSubtitle = $state('');
@@ -88,9 +89,24 @@
   const hoveredShelfBook = $derived(
     hoveredShelfBookId ? (books.find((b) => b.id === hoveredShelfBookId) ?? null) : null,
   );
+  const SCENE_CYCLE: SumiSceneKind[] = [
+    'temple_lantern', // Edo Bamboo Tiger
+    'mist_mountains', // Edo Snow Leopard
+    'incense_smoke',  // Kitsune & Foxfire Yokai
+    'koi_ripples',    // Hyakki Lantern Yokai
+    'bamboo_rain',    // Great Wave & Fuji
+    'storm_ink',      // Plum Blossoms in Snow
+  ];
   const coverScene = $derived<SumiSceneKind>(
-    spreads[spreads.length - 1]?.emotion_summary.scene ?? 'temple_lantern',
+    customCoverScene ?? spreads[spreads.length - 1]?.emotion_summary.scene ?? 'temple_lantern',
   );
+  const coverSceneMeta = $derived(SCENE_CATALOG[coverScene]);
+
+  function cycleCoverArtStyle() {
+    playPaperTurnSound();
+    const idx = SCENE_CYCLE.indexOf(coverScene);
+    customCoverScene = SCENE_CYCLE[(idx + 1) % SCENE_CYCLE.length];
+  }
 
   async function loadBookSpreads(bookId: string) {
     let loaded = await listEntriesForBook(bookId);
@@ -514,43 +530,42 @@
       {/if}
     </div>
   {:else if mode === 'closed' && activeBook}
-    <!-- HELD 3D BOOK COVER FLOATING HUD (Minimal unobtrusive controls around the real 3D book) -->
-    <div class="cover-hud">
-      <div class="cover-hud-top">
-        <button type="button" class="pill-btn" onclick={handleOpenShelf} aria-label="Library Shelf">
-          書架 · Library Shelf
+    <!-- PURE OPTION A FLOATING BOOK: Compact unobtrusive controls hugging the floating 3D volume (NO full-window bars!) -->
+    <div class="cover-hud floating-only">
+      <h1 class="sr-only">{activeBook.title}</h1>
+      <div class="floating-book-dock">
+        <button type="button" class="dock-btn" onclick={handleOpenShelf} aria-label="Library Shelf" title="3D Library Shelf">
+          書架 Shelf
         </button>
-
-        <div class="hud-actions">
-          <button
-            type="button"
-            class="win-dot drag"
-            onpointerdown={() => void startDragWindow()}
-            aria-label="Drag book"
-            title="Drag book"
-          >
-            ✥
-          </button>
-          <button type="button" class="win-dot" onclick={() => void minimizeWindow()} aria-label="Minimize">−</button>
-          <button type="button" class="win-dot close" onclick={() => void closeWindow()} aria-label="Close">×</button>
-        </div>
-      </div>
-
-      <!-- Accessible Cover Info & Unclasp Trigger (works both on 3D book click & button click!) -->
-      <div class="cover-hud-bottom">
-        <div class="cover-meta-whisper">
-          <h1>{activeBook.title}</h1>
-          <span>{activeBook.subtitle || 'Private Ink & Quiet Reflection'} · {spreads.length} {spreads.length === 1 ? 'leaf' : 'leaves'}</span>
-        </div>
         <button
           type="button"
-          class="pill-btn primary unclasp-btn"
+          class="dock-btn"
+          onclick={cycleCoverArtStyle}
+          aria-label="Cycle Edo Cover Art Style"
+          title="Switch between Edo Tiger, Snow Leopard, Kitsune & Lantern Yōkai cover art"
+        >
+          {coverSceneMeta.kanji} · {coverSceneMeta.name} ↻
+        </button>
+        <button
+          type="button"
+          class="dock-btn primary"
           disabled={animatingCover}
           onclick={handleOpenBook}
           aria-label="Unclasp & Open"
         >
-          {animatingCover ? 'Unfolding…' : 'Unclasp & Open →'}
+          {animatingCover ? 'Unfolding…' : 'Unclasp →'}
         </button>
+        <button
+          type="button"
+          class="dock-dot drag"
+          onpointerdown={() => void startDragWindow()}
+          aria-label="Drag book"
+          title="Drag floating book"
+        >
+          ✥
+        </button>
+        <button type="button" class="dock-dot" onclick={() => void minimizeWindow()} aria-label="Minimize">−</button>
+        <button type="button" class="dock-dot close" onclick={() => void closeWindow()} aria-label="Close">×</button>
       </div>
     </div>
   {:else if mode === 'open' && activeBook}
@@ -632,8 +647,7 @@
     padding: 20px 28px 22px;
   }
 
-  .hud-top,
-  .cover-hud-top {
+  .hud-top {
     display: flex;
     justify-content: space-between;
     align-items: center;
@@ -642,8 +656,6 @@
 
   .hud-brand,
   .hud-actions,
-  .cover-hud-top button,
-  .cover-hud-bottom,
   .shelf-quick-strip,
   .binder-scrim {
     pointer-events: auto;
@@ -709,7 +721,6 @@
     box-shadow: 0 4px 12px rgba(20, 14, 9, 0.12);
   }
 
-  .win-dot.drag { cursor: grab; }
   .win-dot.close:hover { background: #a63326; color: #fff; border-color: #a63326; }
 
   .spine-hover-tag {
@@ -784,31 +795,66 @@
 
   .qv-open:hover { background: #a63326; }
 
-  .cover-hud-bottom {
-    align-self: center;
+  .cover-hud.floating-only {
+    justify-content: flex-end;
+    align-items: center;
+    padding: 12px 16px 14px;
+  }
+
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    border: 0;
+  }
+
+  .floating-book-dock {
+    pointer-events: auto;
     display: flex;
     align-items: center;
-    gap: 16px;
-    padding: 9px 16px;
-    background: rgba(246, 239, 226, 0.9);
-    border: 1px solid rgba(58, 42, 26, 0.26);
-    border-radius: 6px;
-    box-shadow: 0 12px 30px rgba(20, 14, 9, 0.18);
+    gap: 6px;
+    padding: 5px 8px;
+    background: rgba(244, 236, 222, 0.88);
+    border: 1px solid rgba(58, 42, 26, 0.28);
+    border-radius: 5px;
+    box-shadow: 0 8px 24px rgba(18, 12, 8, 0.18);
   }
 
-  .cover-meta-whisper h1 {
-    margin: 0;
-    font-family: var(--font-brush);
-    font-size: 1.06rem;
-    font-weight: 400;
+  .dock-btn {
+    background: transparent;
+    border: 1px solid rgba(58, 42, 26, 0.24);
+    border-radius: 4px;
     color: #211913;
+    padding: 4px 10px;
+    font-family: var(--font-brush);
+    font-size: 0.76rem;
+    cursor: pointer;
+    white-space: nowrap;
   }
 
-  .cover-meta-whisper span {
-    display: block;
-    font-size: 0.7rem;
-    color: #5e4b38;
+  .dock-btn:hover { border-color: #a63326; color: #a63326; }
+  .dock-btn.primary { background: #2b1f16; color: #f6ebd6; border-color: #2b1f16; }
+  .dock-btn.primary:hover { background: #a63326; border-color: #a63326; color: #fff; }
+
+  .dock-dot {
+    width: 24px;
+    height: 24px;
+    background: transparent;
+    border: 1px solid rgba(58, 42, 26, 0.22);
+    border-radius: 4px;
+    color: #3d2e20;
+    font-size: 0.76rem;
+    display: grid;
+    place-items: center;
+    cursor: pointer;
   }
+
+  .dock-dot.drag { cursor: grab; }
+  .dock-dot.close:hover { background: #a63326; color: #fff; border-color: #a63326; }
 
   /* Binder Popup Modal on Shelf */
   .binder-scrim {

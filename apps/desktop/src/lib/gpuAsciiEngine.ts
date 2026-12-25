@@ -283,20 +283,18 @@ void main() {
   inkColor = mix(inkColor, u_inkDeep, smoothstep(0.52, 0.88, density));
   inkColor = mix(inkColor, u_vermilion, smoothstep(0.18, 0.65, redW) * 0.92);
 
-  // Soft cotton-mulberry Washi grain & whisper-gentle warm edge tone baked into opaque shader
-  float laid = sin(v_uv.y * 280.0) * 0.006;
-  float fiber = (hash21(floor(v_uv * 380.0)) - 0.5) * 0.022;
-  float edgeDist = min(min(v_uv.x, 1.0 - v_uv.x), min(v_uv.y, 1.0 - v_uv.y));
-  float softEdge = smoothstep(0.14, 0.0, edgeDist) * (0.03 + fbm(v_uv * 7.0) * 0.028);
-  vec3 paperBg = clamp(u_paperColor - vec3(softEdge * 0.7, softEdge * 0.85, softEdge) + vec3(laid + fiber, laid + fiber * 0.92, laid + fiber * 0.78), 0.0, 1.0);
+  // Organic edge feathering + paper-tooth absorption so ASCII ink soaks natively into the 3D Washi page (ZERO pasted rectangle!)
+  float edgeX = smoothstep(0.0, 0.08, v_uv.x) * smoothstep(0.0, 0.08, 1.0 - v_uv.x);
+  float edgeY = smoothstep(0.0, 0.1, v_uv.y) * smoothstep(0.0, 0.1, 1.0 - v_uv.y);
+  float feather = edgeX * edgeY;
+  float tooth = 0.84 + 0.16 * hash21(floor(v_uv * 320.0));
 
-  // Heavy raw pine-soot woodblock ink contrast + crisp high-render glyphs
-  float washAlpha = smoothstep(0.06, 0.92, density) * 0.2;
-  float strokeAlpha = glyphAlpha * smoothstep(0.03, 0.13, density) * (0.68 + density * 0.32);
-  float finalAlpha = clamp(max(washAlpha, strokeAlpha), 0.0, 0.98);
+  float washAlpha = smoothstep(0.08, 0.92, density) * 0.16;
+  float strokeAlpha = glyphAlpha * smoothstep(0.03, 0.13, density) * (0.64 + density * 0.34);
+  float finalAlpha = clamp(max(washAlpha, strokeAlpha) * feather * tooth, 0.0, 0.94);
 
-  vec3 composed = mix(paperBg, inkColor, finalAlpha);
-  outColor = vec4(composed, 1.0);
+  // Premultiplied transparent ink output -> blends seamlessly over the lit 3D Washi page at 60fps!
+  outColor = vec4(inkColor * finalAlpha, finalAlpha);
 }
 `;
 
@@ -427,7 +425,8 @@ export function createGpuAsciiRenderer(canvas: HTMLCanvasElement): GpuAsciiRende
   let gl: WebGL2RenderingContext | null = null;
   try {
     gl = canvas.getContext('webgl2', {
-      alpha: false,
+      alpha: true,
+      premultipliedAlpha: true,
       antialias: false,
       depth: false,
       stencil: false,

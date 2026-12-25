@@ -885,25 +885,27 @@
 
   .workshop-trigger:hover { background: var(--vermilion); color: #f8eedb; }
 
+  /* ZERO border / ZERO opaque sticker box: transparent ink blends natively into the lit 3D Washi page! */
   .sumi-plate {
     position: relative;
-    height: 152px;
+    height: 160px;
     flex-shrink: 0;
-    border: 1px solid rgba(46, 33, 22, 0.3);
-    border-radius: 2px;
+    border: none;
+    background: transparent;
     overflow: hidden;
   }
 
   .plate-label {
     position: absolute;
-    right: 5px;
-    bottom: 4px;
+    right: 4px;
+    bottom: 2px;
     font-family: var(--font-brush);
     font-size: 0.64rem;
-    background: rgba(244, 236, 220, 0.88);
-    border: 1px solid rgba(56, 40, 26, 0.25);
-    padding: 1px 6px;
-    border-radius: 2px;
+    color: var(--ink-muted);
+    background: transparent;
+    border: none;
+    padding: 0 3px;
+    opacity: 0.85;
   }
 
   .title-brush {
@@ -1009,7 +1011,7 @@
   .page-stamp:hover .rm-stamp { opacity: 1; }
 
   .scrap-stack { display: flex; flex-direction: column; gap: 7px; }
-  .ascii-polaroid, .sketch-frame { position: relative; margin: 0; padding: 7px; background: rgba(255, 251, 242, 0.72); border: 1px solid rgba(56, 40, 26, 0.34); border-radius: 2px; }
+  .ascii-polaroid, .sketch-frame { position: relative; margin: 0; padding: 6px 4px; background: transparent; border-top: 1px dashed rgba(56, 40, 26, 0.28); border-bottom: 1px dashed rgba(56, 40, 26, 0.28); }
   .ascii-polaroid pre { margin: 0; font-family: var(--font-mono); font-size: 0.44rem; line-height: 1.02; overflow: hidden; }
   .sketch-frame img { display: block; width: 100%; max-height: 110px; object-fit: contain; }
   .ascii-polaroid figcaption, .sketch-frame figcaption { margin-top: 3px; text-align: center; font-family: var(--font-brush); font-size: 0.72rem; color: var(--ink-muted); }

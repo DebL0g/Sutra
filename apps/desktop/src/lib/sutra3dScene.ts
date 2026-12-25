@@ -303,13 +303,13 @@ function drawUltraHiResCoverAscii(
   const errBuf = new Float32Array(pw * ph);
   for (let i = 0; i < pw * ph; i++) {
     const norm = (lum[i] - minL) / span;
-    errBuf[i] = Math.max(0, Math.min(1, 1 - Math.pow(norm, 0.94)));
+    errBuf[i] = Math.max(0, Math.min(1, 1 - Math.pow(norm, 0.86)));
   }
 
   const dx = w / pw;
   const dy = h / ph;
-  const dw = Math.max(1.2, dx * 0.84);
-  const dh = Math.max(1.2, dy * 0.84);
+  const dw = Math.max(1.3, dx * 0.88);
+  const dh = Math.max(1.3, dy * 0.88);
 
   const inkRects: Array<[number, number]> = [];
   const redRects: Array<[number, number]> = [];
@@ -318,9 +318,9 @@ function drawUltraHiResCoverAscii(
     for (let px = 0; px < pw; px++) {
       const idx = py * pw + px;
       const oldV = errBuf[idx];
-      const isRed = red[idx] > 0.09;
-      const on = oldV >= 0.42;
-      if (isRed && (on || oldV >= 0.24)) {
+      const isRed = red[idx] > 0.075;
+      const on = oldV >= 0.33;
+      if (isRed && (on || oldV >= 0.18)) {
         redRects.push([x + px * dx, y + py * dy]);
       } else if (on) {
         inkRects.push([x + px * dx, y + py * dy]);
@@ -341,6 +341,41 @@ function drawUltraHiResCoverAscii(
   for (const [rx, ry] of inkRects) ctx.fillRect(rx, ry, dw, dh);
   ctx.fillStyle = accentColor;
   for (const [rx, ry] of redRects) ctx.fillRect(rx, ry, dw * 1.12, dh * 1.12);
+}
+
+function traceHandTornDecklePath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  amp: number,
+  seed: number,
+) {
+  const step = 18;
+  const jitter = (n: number) => {
+    const s = Math.sin(n * 12.9898 + seed * 78.233) * 43758.5453;
+    return (s - Math.floor(s) - 0.5) * 2 * amp;
+  };
+  ctx.beginPath();
+  let k = 1;
+  ctx.moveTo(x + jitter(k++), y + jitter(k++));
+  for (let px = x + step; px < x + w; px += step) {
+    ctx.lineTo(px, y + jitter(k++));
+  }
+  ctx.lineTo(x + w + jitter(k++), y + jitter(k++));
+  for (let py = y + step; py < y + h; py += step) {
+    ctx.lineTo(x + w + jitter(k++), py);
+  }
+  ctx.lineTo(x + w + jitter(k++), y + h + jitter(k++));
+  for (let px = x + w - step; px > x; px -= step) {
+    ctx.lineTo(px, y + h + jitter(k++));
+  }
+  ctx.lineTo(x + jitter(k++), y + h + jitter(k++));
+  for (let py = y + h - step; py > y; py -= step) {
+    ctx.lineTo(x + jitter(k++), py);
+  }
+  ctx.closePath();
 }
 
 function createFrontCoverOverlayTexture(
@@ -393,25 +428,26 @@ function createFrontCoverOverlayTexture(
     ctx.lineWidth = 2.5;
     ctx.strokeRect(hingeW + 34, 42, w - hingeW - 76, h - 84);
 
-    // Pasted Soft Washi Daisen Title Slip (top left)
+    // Pasted Hand-Torn Deckle Washi Daisen Title Slip (organic torn edges, never a CAD sticker!)
     const dX = hingeW + 66;
     const dY = 92;
     const dW = 588;
     const dH = 224;
     ctx.save();
-    ctx.shadowColor = 'rgba(12, 8, 4, 0.28)';
-    ctx.shadowBlur = 16;
-    ctx.shadowOffsetY = 6;
-    ctx.fillStyle = '#f3ebd8';
-    ctx.fillRect(dX, dY, dW, dH);
+    ctx.shadowColor = 'rgba(12, 8, 4, 0.3)';
+    ctx.shadowBlur = 14;
+    ctx.shadowOffsetY = 5;
+    traceHandTornDecklePath(ctx, dX, dY, dW, dH, 3.6, 17);
+    ctx.fillStyle = '#efe5cf';
+    ctx.fill();
     ctx.restore();
 
-    ctx.strokeStyle = 'rgba(42, 30, 20, 0.56)';
-    ctx.lineWidth = 2.5;
-    ctx.strokeRect(dX, dY, dW, dH);
-    ctx.strokeStyle = 'rgba(166, 51, 38, 0.34)';
-    ctx.lineWidth = 1.4;
-    ctx.strokeRect(dX + 8, dY + 8, dW - 16, dH - 16);
+    ctx.strokeStyle = 'rgba(42, 30, 20, 0.42)';
+    ctx.lineWidth = 1.6;
+    ctx.strokeRect(dX + 10, dY + 10, dW - 20, dH - 20);
+    ctx.strokeStyle = 'rgba(166, 51, 38, 0.28)';
+    ctx.lineWidth = 1.2;
+    ctx.strokeRect(dX + 16, dY + 16, dW - 32, dH - 32);
 
     ctx.fillStyle = '#9c3024';
     ctx.font = '600 22px monospace';
@@ -453,53 +489,59 @@ function createFrontCoverOverlayTexture(
     const pW = w - hingeW - 134;
     const pH = 824;
 
+    // Hand-Torn Deckle Washi Woodblock Print (organic torn mulberry paper fibers — blends natively into cover!)
     ctx.save();
-    ctx.shadowColor = 'rgba(10, 6, 3, 0.34)';
-    ctx.shadowBlur = 20;
-    ctx.shadowOffsetY = 8;
-    ctx.fillStyle = '#f1e7d3';
-    ctx.fillRect(pX, pY, pW, pH);
+    ctx.shadowColor = 'rgba(10, 6, 3, 0.36)';
+    ctx.shadowBlur = 18;
+    ctx.shadowOffsetY = 7;
+    traceHandTornDecklePath(ctx, pX, pY, pW, pH, 5.2, 43);
+    const pg = ctx.createRadialGradient(pX + pW / 2, pY + pH / 2, pW * 0.1, pX + pW / 2, pY + pH / 2, pW * 0.68);
+    pg.addColorStop(0, '#f3ead6');
+    pg.addColorStop(0.75, '#e8dbc0');
+    pg.addColorStop(1, '#dac8a4');
+    ctx.fillStyle = pg;
+    ctx.fill();
     ctx.restore();
 
-    // Soft warm inner paper tone
-    const pg = ctx.createRadialGradient(pX + pW / 2, pY + pH / 2, pW * 0.1, pX + pW / 2, pY + pH / 2, pW * 0.65);
-    pg.addColorStop(0, '#f6eedc');
-    pg.addColorStop(1, '#e4d5b8');
-    ctx.fillStyle = pg;
-    ctx.fillRect(pX, pY, pW, pH);
+    // Subtle soft torn paper fiber fringe along deckle perimeter
+    ctx.save();
+    traceHandTornDecklePath(ctx, pX, pY, pW, pH, 5.2, 43);
+    ctx.strokeStyle = 'rgba(246, 238, 220, 0.55)';
+    ctx.lineWidth = 2.6;
+    ctx.stroke();
+    ctx.clip();
 
-    // Double woodblock border
-    ctx.strokeStyle = 'rgba(38, 26, 16, 0.58)';
-    ctx.lineWidth = 3;
-    ctx.strokeRect(pX, pY, pW, pH);
-    ctx.strokeStyle = 'rgba(38, 26, 16, 0.22)';
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(pX + 10, pY + 10, pW - 20, pH - 20);
+    // Subtle aged mulberry paper fibers across the print
+    ctx.strokeStyle = 'rgba(126, 98, 66, 0.08)';
+    ctx.lineWidth = 1.2;
+    for (let fy = pY; fy < pY + pH; fy += 7) {
+      ctx.beginPath();
+      ctx.moveTo(pX, fy);
+      ctx.lineTo(pX + pW, fy);
+      ctx.stroke();
+    }
 
-    // Ultra-High-Render Dual-Tone Braille-ASCII Engraving right on the 3D cover plate!
+    // Ultra-High-Render Dual-Tone Braille-ASCII Woodblock Engraving soaked straight into the torn Washi!
     if (sceneImg) {
-      drawUltraHiResCoverAscii(ctx, sceneImg, pX + 30, pY + 34, pW - 60, pH - 110, '#231a14', '#a83326');
+      drawUltraHiResCoverAscii(ctx, sceneImg, pX + 26, pY + 26, pW - 52, pH - 96, '#231a14', '#a83326');
     } else {
       drawBrailleStampOnCtx(ctx, stamp, pX + 34, pY + 38, pW - 68, pH - 118, '#231a14', '#a83326');
     }
 
-    // Subtle Woodblock Caption Chop at bottom right of plate
+    // Whisper-soft hand-brushed caption directly in the lower margin (ZERO sticker box!)
     const capText = `${sceneMeta.kanji} · ${sceneMeta.name}`;
     ctx.font = '400 24px "Yuji Syuku", Georgia, serif';
-    const capW = ctx.measureText(capText).width + 34;
-    ctx.fillStyle = 'rgba(244, 234, 214, 0.92)';
-    ctx.fillRect(pX + pW - capW - 22, pY + pH - 60, capW, 38);
-    ctx.strokeStyle = 'rgba(46, 32, 20, 0.38)';
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(pX + pW - capW - 22, pY + pH - 60, capW, 38);
-    ctx.fillStyle = '#231912';
-    ctx.fillText(capText, pX + pW - capW - 5, pY + pH - 34);
+    ctx.fillStyle = 'rgba(58, 42, 28, 0.84)';
+    ctx.textAlign = 'right';
+    ctx.fillText(capText, pX + pW - 26, pY + pH - 26);
+    ctx.textAlign = 'left';
+    ctx.restore();
 
     // Quiet prompt below plate
     ctx.fillStyle = fabric.lightCover ? 'rgba(38, 26, 16, 0.68)' : 'rgba(238, 226, 202, 0.72)';
-    ctx.font = '400 23px "Kaisei Tokumin", Georgia, serif';
+    ctx.font = '400 22px "Kaisei Tokumin", Georgia, serif';
     ctx.textAlign = 'center';
-    ctx.fillText('Unclasp brass toggle or click cover to open', hingeW + (w - hingeW) / 2, h - 66);
+    ctx.fillText('Click book or brass clasp to open', hingeW + (w - hingeW) / 2, h - 56);
   }
 
   const tex = new THREE.CanvasTexture(c);
@@ -576,21 +618,75 @@ function createTurningPageTexture(snap: PageTurnSnapshot | null): THREE.CanvasTe
 }
 
 /**
- * Builds a gently arched open-book page geometry (NO flat slab!).
+ * Builds a handcrafted antique Edo cloth cover board with soft beveled edges,
+ * slight organic paperboard bow, and a hand-pressed hinge crease near the spine (never CAD-sharp!).
+ */
+function createHandmadeBoardGeometry(bw: number, bh: number, thick: number): THREE.BoxGeometry {
+  const geo = new THREE.BoxGeometry(bw, bh, thick, 20, 26, 2);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i); // -bw/2 .. +bw/2
+    const y = pos.getY(i); // -bh/2 .. +bh/2
+    let z = pos.getZ(i);
+    const nx = x / (bw / 2); // -1 .. +1
+    const ny = y / (bh / 2); // -1 .. +1
+
+    // Soften outer edges & corners organically so board looks cloth-wrapped, not sharp metal
+    const edgeDist = Math.max(Math.abs(nx), Math.abs(ny));
+    if (edgeDist > 0.88) {
+      const bevel = Math.min(1, (edgeDist - 0.88) / 0.12);
+      z *= 1 - bevel * 0.24;
+    }
+
+    // Subtle hand-pressed vertical hinge groove near the left spine seam
+    const u = (nx + 1) * 0.5;
+    const groove = Math.exp(-Math.pow((u - 0.095) / 0.018, 2)) * 0.018;
+    // Whisper-gentle antique board warp & organic unevenness
+    const warp =
+      Math.sin(nx * 2.1 + ny * 1.4) * 0.012 +
+      Math.cos(ny * 4.2) * 0.006 * Math.abs(nx);
+
+    pos.setZ(i, z - groove + warp);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Builds a hand-deckled, gently arched & subtly cockled open-book page mesh (NEVER smooth CG geometry!).
  * Left page arches from x = -pageW .. 0; Right page arches from x = 0 .. +pageW.
  */
 function createArchedPageGeometry(side: 'left' | 'right', pageW: number, pageH: number): THREE.PlaneGeometry {
-  const segX = 28;
-  const segY = 12;
+  const segX = 32;
+  const segY = 20;
   const geo = new THREE.PlaneGeometry(pageW, pageH, segX, segY);
   const pos = geo.attributes.position;
   for (let i = 0; i < pos.count; i++) {
-    const localX = pos.getX(i); // -pageW/2 .. +pageW/2
-    const u = (localX + pageW / 2) / pageW; // 0 .. 1 left-to-right
-    const distFromGutter = side === 'left' ? 1 - u : u; // 0 at center gutter, 1 at outer edge
-    // Smooth book-page parabolic arch: dips into gutter, gently crowns at ~38%, settles softly at outer edge
-    const archZ = Math.sin(Math.pow(distFromGutter, 0.72) * Math.PI) * 0.22 + distFromGutter * 0.04;
-    pos.setZ(i, archZ);
+    const localX = pos.getX(i);
+    const localY = pos.getY(i);
+    const u = Math.max(0, Math.min(1, (localX + pageW / 2) / pageW)); // 0 .. 1 clamped against -0 float
+    const v = Math.max(0, Math.min(1, (localY + pageH / 2) / pageH)); // 0 .. 1
+    const distFromGutter = Math.max(0, Math.min(1, side === 'left' ? 1 - u : u)); // 0 at gutter, 1 at outer edge
+
+    // Smooth open-book arch + gentle handmade paper cockling waves!
+    const archZ = Math.sin(Math.pow(distFromGutter, 0.72) * Math.PI) * 0.23 + distFromGutter * 0.04;
+    const cockle =
+      (Math.sin(u * 11.0 + v * 7.5) * 0.012 + Math.cos(u * 6.5 - v * 13.0) * 0.009) *
+      Math.sin(distFromGutter * Math.PI);
+
+    // Organic hand-deckled outer paper edge wobble (subtle irregular tear contour!)
+    let nextX = localX;
+    let nextY = localY;
+    if (distFromGutter > 0.96) {
+      const deckleX = (Math.sin(v * 37.0 + (side === 'left' ? 1.3 : 4.1)) * 0.018 + Math.cos(v * 73.0) * 0.01);
+      nextX += side === 'left' ? -Math.abs(deckleX) : Math.abs(deckleX);
+    }
+    if (v < 0.03 || v > 0.97) {
+      const deckleY = Math.sin(u * 31.0 + v * 19.0) * 0.014;
+      nextY += v > 0.5 ? deckleY : -deckleY;
+    }
+
+    pos.setXYZ(i, nextX, nextY, archZ + cockle);
   }
   geo.computeVertexNormals();
   return geo;
@@ -738,46 +834,47 @@ export class Sutra3DEngine {
     warmUnder.position.set(0, -3.5, 4.5);
     this.scene.add(warmUnder);
 
-    // Blended A+B atmospheric grounding halo (soft contact shadow fading smoothly to 0% alpha!)
-    const haloGeo = new THREE.PlaneGeometry(11.5, 8.6);
+    // Pure Option A Floating Contact Shadow (tight, natural shadow directly under the floating book — NO giant backdrop disc!)
+    const haloGeo = new THREE.PlaneGeometry(5.8, 6.0);
     const haloMat = new THREE.MeshBasicMaterial({
       map: createRadialShadowHaloTexture(),
       transparent: true,
+      opacity: 0.72,
       depthWrite: false,
     });
     this.haloMesh = new THREE.Mesh(haloGeo, haloMat);
-    this.haloMesh.position.set(0, -0.15, -0.75);
+    this.haloMesh.position.set(0.08, -0.22, -0.78);
     this.scene.add(this.haloMesh);
 
-    // Materials for active 3D book
+    // High-relief antique handmade Edo cloth & mulberry paper materials (ZERO CG plastic sheen!)
     this.frontCoverMat = new THREE.MeshStandardMaterial({
       color: '#ffffff',
       bumpMap: this.clothBump,
-      bumpScale: 0.028,
-      roughness: 0.9,
-      metalness: 0.02,
+      bumpScale: 0.056,
+      roughness: 0.96,
+      metalness: 0.0,
     });
     this.backCoverMat = new THREE.MeshStandardMaterial({
       color: '#273a48',
       bumpMap: this.clothBump,
-      bumpScale: 0.028,
-      roughness: 0.92,
-      metalness: 0.02,
+      bumpScale: 0.056,
+      roughness: 0.96,
+      metalness: 0.0,
     });
     this.leftPageMat = new THREE.MeshStandardMaterial({
       map: this.washiAlbedo,
       bumpMap: this.washiBump,
-      bumpScale: 0.015,
-      color: '#f7f1e3',
-      roughness: 0.94,
+      bumpScale: 0.032,
+      color: '#f5edd9',
+      roughness: 0.96,
       metalness: 0.0,
     });
     this.rightPageMat = new THREE.MeshStandardMaterial({
       map: this.washiAlbedo,
       bumpMap: this.washiBump,
-      bumpScale: 0.015,
-      color: '#f7f1e3',
-      roughness: 0.94,
+      bumpScale: 0.032,
+      color: '#f5edd9',
+      roughness: 0.96,
       metalness: 0.0,
     });
     this.pageStackMat = new THREE.MeshStandardMaterial({
@@ -881,15 +978,23 @@ export class Sutra3DEngine {
     const leatherMat = new THREE.MeshStandardMaterial({
       map: this.leatherSpineTex,
       bumpMap: this.clothBump,
-      bumpScale: 0.02,
-      roughness: 0.76,
-      metalness: 0.04,
+      bumpScale: 0.042,
+      roughness: 0.86,
+      metalness: 0.02,
     });
 
     const brassMat = new THREE.MeshStandardMaterial({
-      color: '#c4a05c',
-      roughness: 0.36,
-      metalness: 0.72,
+      color: '#917444',
+      bumpMap: this.washiBump,
+      bumpScale: 0.018,
+      roughness: 0.56,
+      metalness: 0.54,
+    });
+
+    const hempCordMat = new THREE.MeshStandardMaterial({
+      color: '#dfd3b5',
+      roughness: 0.94,
+      metalness: 0.0,
     });
 
     const boneMat = new THREE.MeshStandardMaterial({
@@ -933,8 +1038,8 @@ export class Sutra3DEngine {
       this.closedBlockGroup.add(rib);
     }
 
-    // Back board (sits under the page block when closed, shifts right when open)
-    const backBoardGeo = new THREE.BoxGeometry(bw, bh, boardThick);
+    // Back board (handcrafted organically warped cloth board)
+    const backBoardGeo = createHandmadeBoardGeometry(bw, bh, boardThick);
     const backBoard = new THREE.Mesh(backBoardGeo, this.backCoverMat);
     backBoard.position.set(bw / 2, 0, -blockThick - boardThick / 2);
     backBoard.castShadow = true;
@@ -958,7 +1063,7 @@ export class Sutra3DEngine {
 
     // Front Cover Pivot Group (hinges smoothly around x = 0 from 0° -> -176°!)
     this.coverPivot.position.set(0, 0, 0.02);
-    const frontBoardGeo = new THREE.BoxGeometry(bw, bh, boardThick);
+    const frontBoardGeo = createHandmadeBoardGeometry(bw, bh, boardThick);
     const frontMats = [
       this.backCoverMat,
       leatherMat,
@@ -972,6 +1077,23 @@ export class Sutra3DEngine {
     frontBoard.castShadow = true;
     frontBoard.receiveShadow = true;
     this.coverPivot.add(frontBoard);
+
+    // Real 3D Hand-Stitched Yotsume-toji Hemp Binding Ties & Punched Eyelets along the spine hinge!
+    const eyeletMat = new THREE.MeshStandardMaterial({ color: '#1b120c', roughness: 0.95 });
+    for (const sy of [-1.52, -0.52, 0.52, 1.52]) {
+      const stitchTie = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.34, 8), hempCordMat);
+      stitchTie.rotation.z = Math.PI / 2;
+      stitchTie.position.set(0.15, sy, boardThick + 0.012);
+      this.coverPivot.add(stitchTie);
+
+      const eyelet = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.018, 12), eyeletMat);
+      eyelet.rotation.x = Math.PI / 2;
+      eyelet.position.set(0.32, sy, boardThick + 0.008);
+      this.coverPivot.add(eyelet);
+    }
+    const vertThread = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, bh - 0.36, 8), hempCordMat);
+    vertThread.position.set(0.32, 0, boardThick + 0.014);
+    this.coverPivot.add(vertThread);
 
     // Subtle brushed antique brass corner tips on outer cover corners (restrained B touch!)
     for (const cy of [bh / 2 - 0.14, -bh / 2 + 0.14]) {
@@ -1041,16 +1163,40 @@ export class Sutra3DEngine {
     rightStack.receiveShadow = true;
     this.openBookGroup.add(rightStack);
 
-    // Gently Arched 3D Left & Right Open Pages (NO FLAT SLAB!)
+    // Stepped ragged outer deckle sheets peeking beneath the arched top leaves (shared material for 60fps!)
+    const deckleStepMat = new THREE.MeshStandardMaterial({
+      map: this.washiAlbedo,
+      color: '#e5d8bc',
+      roughness: 0.96,
+    });
+    for (let layer = 1; layer <= 2; layer++) {
+      const zOff = -0.05 * layer;
+      const xShift = 0.032 * layer;
+      const leftStep = new THREE.Mesh(
+        createArchedPageGeometry('left', this.pageW + xShift, this.pageH + 0.018 * layer),
+        deckleStepMat,
+      );
+      leftStep.position.set(-this.pageW / 2 - 0.01 - xShift * 0.45, 0, zOff);
+      this.openBookGroup.add(leftStep);
+
+      const rightStep = new THREE.Mesh(
+        createArchedPageGeometry('right', this.pageW + xShift, this.pageH + 0.018 * layer),
+        deckleStepMat,
+      );
+      rightStep.position.set(this.pageW / 2 + 0.01 + xShift * 0.45, 0, zOff);
+      this.openBookGroup.add(rightStep);
+    }
+
+    // Gently Arched & Hand-Deckled 3D Left & Right Open Pages (NEVER smooth CG geometry!)
     const leftArchGeo = createArchedPageGeometry('left', this.pageW, this.pageH);
     const leftPageMesh = new THREE.Mesh(leftArchGeo, this.leftPageMat);
-    leftPageMesh.position.set(-this.pageW / 2 - 0.01, 0, -0.02);
+    leftPageMesh.position.set(-this.pageW / 2 - 0.01, 0, -0.01);
     leftPageMesh.receiveShadow = true;
     this.openBookGroup.add(leftPageMesh);
 
     const rightArchGeo = createArchedPageGeometry('right', this.pageW, this.pageH);
     const rightPageMesh = new THREE.Mesh(rightArchGeo, this.rightPageMat);
-    rightPageMesh.position.set(this.pageW / 2 + 0.01, 0, -0.02);
+    rightPageMesh.position.set(this.pageW / 2 + 0.01, 0, -0.01);
     rightPageMesh.receiveShadow = true;
     this.openBookGroup.add(rightPageMesh);
 
@@ -1252,6 +1398,7 @@ export class Sutra3DEngine {
       this.pullProgress = 0;
       this.shelfGroup.visible = true;
       this.activeBookRoot.visible = false;
+      this.haloMesh.scale.set(1.45, 0.9, 1);
       this.camPosTarget.set(0, 0.36, 10.35);
       this.camLookTarget.set(0, -0.05, 0);
       return;
@@ -1275,8 +1422,9 @@ export class Sutra3DEngine {
         this.openBookGroup.visible = false;
         this.closedBlockGroup.visible = true;
       }
-      this.camPosTarget.set(0, -0.12, 8.6);
-      this.camLookTarget.set(0, 0, 0);
+      this.haloMesh.scale.set(0.95, 1.0, 1);
+      this.camPosTarget.set(0, -0.1, 8.35);
+      this.camLookTarget.set(0, -0.05, 0);
       return;
     }
 
@@ -1288,6 +1436,7 @@ export class Sutra3DEngine {
       this.modeAnimDuration = 780;
       this.openBookGroup.visible = false;
       this.closedBlockGroup.visible = true;
+      this.haloMesh.scale.set(1.42, 0.96, 1);
       this.camPosTarget.set(0, -0.1, 8.2);
       this.camLookTarget.set(0, 0, 0);
       return;
@@ -1298,6 +1447,7 @@ export class Sutra3DEngine {
       this.coverOpenAngle = 1;
       this.closedBlockGroup.visible = false;
       this.openBookGroup.visible = true;
+      this.haloMesh.scale.set(1.42, 0.96, 1);
       this.camPosTarget.set(0, -0.06, 8.05);
       this.camLookTarget.set(0, 0, 0);
     }
