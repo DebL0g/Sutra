@@ -7,11 +7,13 @@ use chrono::{Duration, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
 use sutra_core::{
+    ascii_photo::{render_encoded_image, AsciiPhotoOptions, AsciiPhotoRender},
     ascii_scene::{render_burn_frame, render_scene_frame, AsciiSceneFrame},
     core_status,
     model::{
-        analyze_emotion_blend, Book, BookTheme, CoverFabric, EmotionBlendSummary, EmotionKind,
-        EmotionWeight, HankoStamp, SpreadEntry, SumiSceneKind,
+        analyze_emotion_blend, Attachment, AttachmentKind, Book, BookTheme, CoverFabric,
+        EmotionBlendSummary, EmotionKind, EmotionWeight, HankoStamp, SpreadEntry, SpreadSide,
+        SumiSceneKind,
     },
     storage::{JournalStore, SearchHit},
     CoreStatus,
@@ -41,10 +43,22 @@ struct CreateBookRequest {
     seal_inscription: Option<String>,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+struct AddAttachmentRequest {
+    entry_id: String,
+    kind: AttachmentKind,
+    side: SpreadSide,
+    title: String,
+    ascii_payload: Option<String>,
+    blob_ref: Option<String>,
+    duration_ms: Option<u32>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 struct SpreadBundle {
     entry: SpreadEntry,
     emotion_summary: EmotionBlendSummary,
+    attachments: Vec<Attachment>,
 }
 
 fn lock_store<'a>(
@@ -77,8 +91,8 @@ fn seed_initial_shelf_if_empty(store: &mut JournalStore) -> Result<(), String> {
     store.upsert_book(&daily).map_err(|e| e.to_string())?;
 
     let mut dreams = Book::new(
-        "Midnight Dream Scroll",
-        "Nocturnes & Lantern Thoughts",
+        "Andon Evening Scroll",
+        "Candlelit Nocturnes & Dreams",
         BookTheme::MidnightObsidian,
         CoverFabric::IndigoCloth,
     )
@@ -227,16 +241,19 @@ fn list_entries_for_book(
     let entries = store
         .list_entries_for_book(BookId(uuid), Utc::now())
         .map_err(|e| e.to_string())?;
-    Ok(entries
-        .into_iter()
-        .map(|entry| {
-            let emotion_summary = analyze_emotion_blend(&entry.emotions);
-            SpreadBundle {
-                entry,
-                emotion_summary,
-            }
-        })
-        .collect())
+    let mut bundles = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let emotion_summary = analyze_emotion_blend(&entry.emotions);
+        let attachments = store
+            .list_attachments(entry.id)
+            .map_err(|e| e.to_string())?;
+        bundles.push(SpreadBundle {
+            entry,
+            emotion_summary,
+            attachments,
+        });
+    }
+    Ok(bundles)
 }
 
 #[tauri::command]
@@ -259,6 +276,7 @@ fn create_spread_entry(
     Ok(SpreadBundle {
         entry,
         emotion_summary,
+        attachments: Vec::new(),
     })
 }
 
@@ -273,10 +291,66 @@ fn save_spread_entry(
     entry.version = entry.version.saturating_add(1);
     store.upsert_entry(&entry, now).map_err(|e| e.to_string())?;
     let emotion_summary = analyze_emotion_blend(&entry.emotions);
+    let attachments = store
+        .list_attachments(entry.id)
+        .map_err(|e| e.to_string())?;
     Ok(SpreadBundle {
         entry,
         emotion_summary,
+        attachments,
     })
+}
+
+#[tauri::command]
+fn add_attachment(
+    state: State<'_, AppState>,
+    req: AddAttachmentRequest,
+) -> Result<Attachment, String> {
+    let mut store = lock_store(&state)?;
+    let entry_uuid = Uuid::parse_str(&req.entry_id).map_err(|e| e.to_string())?;
+    let attachment = Attachment {
+        id: Uuid::now_v7(),
+        entry_id: EntryId(entry_uuid),
+        kind: req.kind,
+        side: req.side,
+        title: req.title.trim().to_string(),
+        ascii_payload: req.ascii_payload,
+        blob_ref: req.blob_ref,
+        duration_ms: req.duration_ms,
+        created_at: Utc::now(),
+    };
+    store
+        .add_attachment(&attachment)
+        .map_err(|e| e.to_string())?;
+    Ok(attachment)
+}
+
+#[tauri::command]
+fn delete_attachment(state: State<'_, AppState>, attachment_id: String) -> Result<bool, String> {
+    let mut store = lock_store(&state)?;
+    let uuid = Uuid::parse_str(&attachment_id).map_err(|e| e.to_string())?;
+    store.delete_attachment(uuid).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn convert_photo_to_ascii(
+    bytes: Vec<u8>,
+    options: AsciiPhotoOptions,
+) -> Result<AsciiPhotoRender, String> {
+    render_encoded_image(&bytes, options).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn burn_spread_entry(
+    state: State<'_, AppState>,
+    entry_id: String,
+    hard_wipe: bool,
+) -> Result<bool, String> {
+    let mut store = lock_store(&state)?;
+    let uuid = Uuid::parse_str(&entry_id).map_err(|e| e.to_string())?;
+    store
+        .burn_entry(EntryId(uuid), hard_wipe)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -372,6 +446,10 @@ pub fn run() {
             list_entries_for_book,
             create_spread_entry,
             save_spread_entry,
+            add_attachment,
+            delete_attachment,
+            convert_photo_to_ascii,
+            burn_spread_entry,
             toggle_entry_bookmark,
             search_entries,
             render_sumi_scene,
@@ -403,7 +481,7 @@ mod tests {
         let books = store.list_books(false).expect("list books");
         assert_eq!(books.len(), 3);
         assert_eq!(books[0].title, "Daily Chronicle");
-        assert_eq!(books[1].title, "Midnight Dream Scroll");
+        assert_eq!(books[1].title, "Andon Evening Scroll");
         assert_eq!(books[2].title, "Unsent Letters");
 
         let entries = store

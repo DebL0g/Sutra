@@ -274,6 +274,8 @@ pub enum AttachmentKind {
     VoiceMemo,
     /// Freehand Sumi-ink / ASCII-brush sketch.
     InkDoodle,
+    /// Translucent rice-paper Fusen sticky margin note pinned to the page edge.
+    MarginNote,
 }
 
 /// Metadata record for an attachment linked to a spread entry.

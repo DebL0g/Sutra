@@ -37,6 +37,20 @@ export type EmotionKind =
   | 'quiet_anger'
   | 'custom';
 
+export type AttachmentKind =
+  | 'photo_ascii_polaroid'
+  | 'voice_memo'
+  | 'ink_doodle'
+  | 'margin_note';
+
+export type SpreadSide = 'left_day' | 'right_truth';
+
+export type AsciiPhotoStyle =
+  | 'sumi_ink_dense'
+  | 'woodblock_atkinson'
+  | 'floyd_steinberg_ink'
+  | 'braille_ultra';
+
 export type WindowMode = 'closed' | 'open' | 'shelf';
 
 export interface CoreStatus {
@@ -86,6 +100,18 @@ export interface ContinuationPage {
   body: string;
 }
 
+export interface Attachment {
+  id: string;
+  entry_id: string;
+  kind: AttachmentKind;
+  side: SpreadSide;
+  title: string;
+  ascii_payload: string | null;
+  blob_ref: string | null;
+  duration_ms: number | null;
+  created_at: string;
+}
+
 export interface SpreadEntry {
   id: string;
   book_id: string;
@@ -112,6 +138,7 @@ export interface SpreadEntry {
 export interface SpreadBundle {
   entry: SpreadEntry;
   emotion_summary: EmotionBlendSummary;
+  attachments: Attachment[];
 }
 
 export interface SearchHit {
@@ -129,6 +156,34 @@ export interface CreateBookRequest {
   theme: BookTheme;
   cover_fabric: CoverFabric;
   seal_inscription?: string;
+}
+
+export interface AddAttachmentRequest {
+  entry_id: string;
+  kind: AttachmentKind;
+  side: SpreadSide;
+  title: string;
+  ascii_payload?: string | null;
+  blob_ref?: string | null;
+  duration_ms?: number | null;
+}
+
+export interface AsciiPhotoOptions {
+  width: number;
+  style: AsciiPhotoStyle;
+  contrast: number;
+  brightness: number;
+  edge_boost: number;
+  invert: boolean;
+  char_aspect: number;
+}
+
+export interface AsciiPhotoRender {
+  width: number;
+  height: number;
+  style: AsciiPhotoStyle;
+  lines: string[];
+  ink_levels: number[];
 }
 
 declare global {
@@ -154,10 +209,6 @@ export const FALLBACK_STATUS: CoreStatus = {
   ],
 };
 
-// ---------------------------------------------------------------------------
-// Stateful in-memory web preview fallback (mirrors Tauri's seeded SQLite shelf)
-// ---------------------------------------------------------------------------
-
 function sceneForEmotion(kind: EmotionKind | null): SumiSceneKind {
   switch (kind) {
     case 'quiet_hope':
@@ -181,7 +232,7 @@ function sceneForEmotion(kind: EmotionKind | null): SumiSceneKind {
   }
 }
 
-function summarizeEmotions(emotions: EmotionWeight[]): EmotionBlendSummary {
+export function summarizeEmotions(emotions: EmotionWeight[]): EmotionBlendSummary {
   if (emotions.length === 0) {
     return {
       dominant: null,
@@ -204,7 +255,11 @@ function summarizeEmotions(emotions: EmotionWeight[]): EmotionBlendSummary {
   };
 }
 
-function createInitialMockState(): { books: Book[]; entries: SpreadEntry[] } {
+function createInitialMockState(): {
+  books: Book[];
+  entries: SpreadEntry[];
+  attachments: Attachment[];
+} {
   const now = new Date().toISOString();
   const books: Book[] = [
     {
@@ -212,7 +267,7 @@ function createInitialMockState(): { books: Book[]; entries: SpreadEntry[] } {
       title: 'Daily Chronicle',
       subtitle: 'Ink & Quiet Reflection',
       theme: 'washi_ink',
-      cover_fabric: 'charcoal_silk',
+      cover_fabric: 'indigo_cloth',
       seal_inscription: '経',
       cover_ascii: '',
       sort_order: 0,
@@ -221,11 +276,11 @@ function createInitialMockState(): { books: Book[]; entries: SpreadEntry[] } {
       updated_at: now,
     },
     {
-      id: 'book-midnight-dreams',
-      title: 'Midnight Dream Scroll',
-      subtitle: 'Nocturnes & Lantern Thoughts',
+      id: 'book-andon-dreams',
+      title: 'Andon Evening Scroll',
+      subtitle: 'Candlelit Nocturnes & Dreams',
       theme: 'midnight_obsidian',
-      cover_fabric: 'indigo_cloth',
+      cover_fabric: 'raw_hemp',
       seal_inscription: '夢',
       cover_ascii: '',
       sort_order: 1,
@@ -267,7 +322,7 @@ function createInitialMockState(): { books: Book[]; entries: SpreadEntry[] } {
       calm_level: 84,
       body_feel: 'Warm tea in cold hands, shoulders finally dropping.',
       hanko_stamp: { glyph: '静', caption: 'Stillness', stamped_at: now },
-      sealed_flap: null,
+      sealed_flap: 'Even when things feel slow, the quiet is where my real voice lives.',
       time_capsule_unlock_at: null,
       is_bookmarked: true,
       burned_at: null,
@@ -280,9 +335,9 @@ function createInitialMockState(): { books: Book[]; entries: SpreadEntry[] } {
       id: 'entry-lantern-dusk',
       book_id: 'book-daily-chronicle',
       entry_date: '2026-12-24',
-      title: 'Lantern Glow at Dusk',
+      title: 'Plum Blossoms at Dusk',
       day_narrative:
-        'Opened a fresh thread-bound volume today. Walked outside just as dusk settled into deep indigo and the street lamps flickered awake.',
+        'Opened a fresh thread-bound volume today. Walked past the courtyard wall as dusk settled into deep indigo and winter plum buds caught the last warm light.',
       truth_narrative:
         'Honestly? A mix of quiet hope and tired determination. Writing both sides down—what happened and how it actually felt—makes the day feel whole.',
       extra_pages: [],
@@ -306,11 +361,11 @@ function createInitialMockState(): { books: Book[]; entries: SpreadEntry[] } {
     },
     {
       id: 'entry-koi-ice',
-      book_id: 'book-midnight-dreams',
+      book_id: 'book-andon-dreams',
       entry_date: '2026-12-24',
-      title: 'Koi Beneath Thin Ice',
+      title: 'Raked Gravel Under Candlelight',
       day_narrative:
-        'Dreamed of a silent courtyard pond lit only by red paper lanterns drifting above dark water.',
+        'Dreamed of a silent temple rock garden where every raked ripple slowly turned into drifting mist.',
       truth_narrative:
         'Woke up carrying a strange wonder that lingered for an hour—like remembering a place I have never visited.',
       extra_pages: [],
@@ -326,14 +381,28 @@ function createInitialMockState(): { books: Book[]; entries: SpreadEntry[] } {
       time_capsule_unlock_at: null,
       is_bookmarked: false,
       burned_at: null,
-      tags: ['dream', 'koi'],
+      tags: ['dream', 'garden'],
       version: 1,
       created_at: now,
       updated_at: now,
     },
   ];
 
-  return { books, entries };
+  const attachments: Attachment[] = [
+    {
+      id: 'att-fusen-tea',
+      entry_id: 'entry-lantern-dusk',
+      kind: 'margin_note',
+      side: 'left_day',
+      title: 'ochre',
+      ascii_payload: 'Note to self: steep hojicha for only 45 seconds next time.',
+      blob_ref: null,
+      duration_ms: null,
+      created_at: now,
+    },
+  ];
+
+  return { books, entries, attachments };
 }
 
 let mockState = createInitialMockState();
@@ -422,6 +491,9 @@ export async function listEntriesForBook(bookId: string): Promise<SpreadBundle[]
       .map((entry) => ({
         entry: structuredClone(entry),
         emotion_summary: summarizeEmotions(entry.emotions),
+        attachments: mockState.attachments
+          .filter((a) => a.entry_id === entry.id)
+          .map((a) => structuredClone(a)),
       }));
   }
   return invoke<SpreadBundle[]>('list_entries_for_book', { bookId });
@@ -459,6 +531,7 @@ export async function createSpreadEntry(
     return {
       entry: structuredClone(entry),
       emotion_summary: summarizeEmotions(entry.emotions),
+      attachments: [],
     };
   }
   return invoke<SpreadBundle>('create_spread_entry', {
@@ -483,9 +556,90 @@ export async function saveSpreadEntry(entry: SpreadEntry): Promise<SpreadBundle>
     return {
       entry: structuredClone(updated),
       emotion_summary: summarizeEmotions(updated.emotions),
+      attachments: mockState.attachments
+        .filter((a) => a.entry_id === updated.id)
+        .map((a) => structuredClone(a)),
     };
   }
   return invoke<SpreadBundle>('save_spread_entry', { entry });
+}
+
+export async function addAttachment(req: AddAttachmentRequest): Promise<Attachment> {
+  if (!isTauriRuntime()) {
+    const attachment: Attachment = {
+      id: `att-${Date.now()}-${mockState.attachments.length}`,
+      entry_id: req.entry_id,
+      kind: req.kind,
+      side: req.side,
+      title: req.title.trim(),
+      ascii_payload: req.ascii_payload ?? null,
+      blob_ref: req.blob_ref ?? null,
+      duration_ms: req.duration_ms ?? null,
+      created_at: new Date().toISOString(),
+    };
+    mockState.attachments.push(attachment);
+    return structuredClone(attachment);
+  }
+  return invoke<Attachment>('add_attachment', { req });
+}
+
+export async function deleteAttachment(attachmentId: string): Promise<boolean> {
+  if (!isTauriRuntime()) {
+    const before = mockState.attachments.length;
+    mockState.attachments = mockState.attachments.filter((a) => a.id !== attachmentId);
+    return mockState.attachments.length < before;
+  }
+  return invoke<boolean>('delete_attachment', { attachmentId });
+}
+
+export async function convertPhotoToAscii(
+  bytes: Uint8Array,
+  options: AsciiPhotoOptions,
+): Promise<AsciiPhotoRender> {
+  if (!isTauriRuntime()) {
+    // Deterministic crisp ASCII fallback for browser preview / tests.
+    const w = Math.max(16, Math.min(80, options.width));
+    const h = Math.max(8, Math.round(w * 0.45));
+    const ramp = ' .:-=+*#%@';
+    const lines: string[] = [];
+    const ink_levels: number[] = [];
+    for (let y = 0; y < h; y++) {
+      let row = '';
+      for (let x = 0; x < w; x++) {
+        const sample = bytes[(y * w + x) % Math.max(1, bytes.length)] ?? 128;
+        const lum = ((sample / 255 - 0.5) * options.contrast + 0.5 + options.brightness);
+        const ink = Math.max(0, Math.min(1, options.invert ? lum : 1 - lum));
+        const idx = Math.min(ramp.length - 1, Math.round(ink * (ramp.length - 1)));
+        row += ramp[idx];
+        ink_levels.push(Math.round(ink * 255));
+      }
+      lines.push(row);
+    }
+    return { width: w, height: h, style: options.style, lines, ink_levels };
+  }
+  return invoke<AsciiPhotoRender>('convert_photo_to_ascii', {
+    bytes: Array.from(bytes),
+    options,
+  });
+}
+
+export async function burnSpreadEntry(entryId: string, hardWipe: boolean): Promise<boolean> {
+  if (!isTauriRuntime()) {
+    const found = mockState.entries.find((e) => e.id === entryId);
+    if (!found) return false;
+    found.burned_at = new Date().toISOString();
+    if (hardWipe) {
+      found.day_narrative = '';
+      found.truth_narrative = '';
+      found.extra_pages = [];
+      found.body_feel = '';
+      found.sealed_flap = null;
+      found.tags = [];
+      mockState.attachments = mockState.attachments.filter((a) => a.entry_id !== entryId);
+    }
+    return true;
+  }
+  return invoke<boolean>('burn_spread_entry', { entryId, hardWipe });
 }
 
 export async function toggleEntryBookmark(

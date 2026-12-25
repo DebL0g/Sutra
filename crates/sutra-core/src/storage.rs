@@ -520,6 +520,31 @@ impl JournalStore {
         Ok(out)
     }
 
+    /// Removes a single attachment by ID and records a sync outbox tombstone.
+    pub fn delete_attachment(&mut self, id: Uuid) -> SutraResult<bool> {
+        let (hlc_ms, hlc_counter) = self.next_hlc();
+        let tx = self.conn.transaction().map_err(db_err)?;
+        let affected = tx
+            .execute(
+                "DELETE FROM attachments WHERE id = ?1",
+                params![id.to_string()],
+            )
+            .map_err(db_err)?;
+        if affected > 0 {
+            let tombstone = serde_json::json!({ "deleted": true, "id": id }).to_string();
+            enqueue_outbox(
+                &tx,
+                "attachment_delete",
+                id,
+                hlc_ms,
+                hlc_counter,
+                &tombstone,
+            )?;
+        }
+        tx.commit().map_err(db_err)?;
+        Ok(affected > 0)
+    }
+
     // ---------------------------------------------------------------------
     // Full-Text Search (SQLite FTS5)
     // ---------------------------------------------------------------------
@@ -1247,5 +1272,34 @@ mod tests {
         store.save_vault_header(&header).unwrap();
         let loaded = store.load_vault_header().unwrap().expect("header present");
         assert_eq!(loaded, header);
+    }
+
+    #[test]
+    fn margin_note_attachment_persists_and_deletes_cleanly() {
+        let mut store = JournalStore::open_in_memory().unwrap();
+        let now = Utc::now();
+        let book = Book::new("Notes Book", "", BookTheme::WashiInk, CoverFabric::RawHemp).unwrap();
+        store.upsert_book(&book).unwrap();
+        let spread = SpreadEntry::new(book.id, NaiveDate::from_ymd_opt(2026, 12, 25).unwrap());
+        store.upsert_entry(&spread, now).unwrap();
+
+        let note = Attachment {
+            id: Uuid::now_v7(),
+            entry_id: spread.id,
+            kind: AttachmentKind::MarginNote,
+            side: SpreadSide::LeftDay,
+            title: "ochre".into(),
+            ascii_payload: Some("Remember to buy roasted sencha tomorrow.".into()),
+            blob_ref: None,
+            duration_ms: None,
+            created_at: now,
+        };
+        store.add_attachment(&note).unwrap();
+        let list = store.list_attachments(spread.id).unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].kind, AttachmentKind::MarginNote);
+
+        assert!(store.delete_attachment(note.id).unwrap());
+        assert_eq!(store.list_attachments(spread.id).unwrap().len(), 0);
     }
 }
