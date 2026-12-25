@@ -8,6 +8,7 @@ apps/desktop/dist/
 apps/desktop/.vite/
 apps/desktop/coverage/
 apps/desktop/.e2e-screenshots/
+apps/desktop/.art-sources/
 
 # Local databases & secrets
 *.db
