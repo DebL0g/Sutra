@@ -64,6 +64,39 @@ mod tests {
             assert_eq!(unlocked["ok"], true);
             assert_eq!(unlocked["data"]["vault_unlocked"], true);
 
+            let burn_frame = call(
+                "render_burn_ritual",
+                json!({ "width": 32, "height": 12, "progress": 0.5, "seed": 7 }),
+            );
+            assert_eq!(burn_frame["ok"], true);
+            assert_eq!(
+                burn_frame["data"]["lines"].as_array().expect("lines").len(),
+                12
+            );
+
+            let first_entry_id = entries["data"][0]["entry"]["id"]
+                .as_str()
+                .expect("entry id")
+                .to_string();
+            let voice = call(
+                "add_attachment",
+                json!({
+                    "entry_id": first_entry_id,
+                    "kind": "voice_memo",
+                    "side": "left_day",
+                    "title": "Rainy walk reflection",
+                    "duration_ms": 24000
+                }),
+            );
+            assert_eq!(voice["ok"], true);
+
+            let burned = call(
+                "burn_entry",
+                json!({ "entry_id": first_entry_id, "hard_wipe": false }),
+            );
+            assert_eq!(burned["ok"], true);
+            assert_eq!(burned["data"]["burned"], true);
+
             ffi::sutra_close(handle);
         }
     }

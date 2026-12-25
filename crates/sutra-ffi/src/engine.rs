@@ -12,6 +12,7 @@ use std::path::Path;
 use std::sync::Mutex;
 use sutra_core::{
     ascii_photo::{render_encoded_image, AsciiPhotoOptions},
+    ascii_scene::render_burn_frame,
     core_status,
     crypto::{KdfParams, VaultHeader, VaultSession},
     model::{
@@ -139,6 +140,26 @@ struct RenderPhotoReq {
 }
 
 #[derive(Debug, Deserialize)]
+struct BurnEntryReq {
+    entry_id: String,
+    hard_wipe: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ToggleBookmarkReq {
+    entry_id: String,
+    bookmarked: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct RenderBurnReq {
+    width: Option<usize>,
+    height: Option<usize>,
+    progress: f32,
+    seed: Option<u64>,
+}
+
+#[derive(Debug, Deserialize)]
 struct PassphraseReq {
     passphrase: String,
 }
@@ -201,12 +222,10 @@ impl SutraEngine {
         match method {
             "core_status" => serde_json::to_value(core_status()).map_err(|e| e.to_string()),
             "list_books" | "create_book" => self.dispatch_books(method, payload_json),
-            "list_entries" | "create_entry" | "save_entry" | "search_entries" => {
-                self.dispatch_entries(method, payload_json)
-            }
-            "add_attachment" | "delete_attachment" | "render_photo_ascii" => {
-                self.dispatch_media(method, payload_json)
-            }
+            "list_entries" | "create_entry" | "save_entry" | "search_entries" | "burn_entry"
+            | "toggle_bookmark" => self.dispatch_entries(method, payload_json),
+            "add_attachment" | "delete_attachment" | "render_photo_ascii"
+            | "render_burn_ritual" => self.dispatch_media(method, payload_json),
             "get_vault_and_sync_status"
             | "setup_vault_passphrase"
             | "unlock_vault"
@@ -317,6 +336,24 @@ impl SutraEngine {
                     .map_err(|e| e.to_string())?;
                 serde_json::to_value(hits).map_err(|e| e.to_string())
             }
+            "burn_entry" => {
+                let req: BurnEntryReq = parse_payload(payload_json)?;
+                let entry_id = parse_entry_id(&req.entry_id)?;
+                let mut store = self.lock_store()?;
+                let burned = store
+                    .burn_entry(entry_id, req.hard_wipe.unwrap_or(false))
+                    .map_err(|e| e.to_string())?;
+                Ok(json!({ "burned": burned }))
+            }
+            "toggle_bookmark" => {
+                let req: ToggleBookmarkReq = parse_payload(payload_json)?;
+                let entry_id = parse_entry_id(&req.entry_id)?;
+                let mut store = self.lock_store()?;
+                let updated = store
+                    .set_bookmark(entry_id, req.bookmarked)
+                    .map_err(|e| e.to_string())?;
+                Ok(json!({ "updated": updated }))
+            }
             _ => Err(format!("unknown entry method: {method}")),
         }
     }
@@ -366,6 +403,16 @@ impl SutraEngine {
                 };
                 let rendered = render_encoded_image(&bytes, opts).map_err(|e| e.to_string())?;
                 serde_json::to_value(rendered).map_err(|e| e.to_string())
+            }
+            "render_burn_ritual" => {
+                let req: RenderBurnReq = parse_payload(payload_json)?;
+                let frame = render_burn_frame(
+                    req.width.unwrap_or(44),
+                    req.height.unwrap_or(18),
+                    req.progress,
+                    req.seed.unwrap_or(42),
+                );
+                serde_json::to_value(frame).map_err(|e| e.to_string())
             }
             _ => Err(format!("unknown media method: {method}")),
         }
