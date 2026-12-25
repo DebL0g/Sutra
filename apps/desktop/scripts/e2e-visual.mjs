@@ -93,17 +93,17 @@ async function main() {
     await page.screenshot({ path: path.join(OUT_DIR, '01-hd2d-cover-great-wave.png') });
     console.log('✓ Captured 01-hd2d-cover-great-wave.png');
 
-    // 2. 10-Masterpiece High-Render Edo ASCII Cover Picker -> Pick Cat in Crimson Silk
+    // 2. 15-Masterpiece High-Render Edo ASCII Cover Picker -> Pick Crimson Spider Lily
     await page.click('button[aria-label="Choose Cover Art"]');
     await page.waitForSelector('[aria-label="Choose Edo Cover Art"]');
     await page.waitForTimeout(240);
     await page.screenshot({ path: path.join(OUT_DIR, '02-hd2d-cover-ascii-picker.png') });
     console.log('✓ Captured 02-hd2d-cover-ascii-picker.png');
 
-    await page.click('[aria-label="Choose Edo Cover Art"] button:has-text("Cat in Crimson Silk")');
+    await page.click('[aria-label="Choose Edo Cover Art"] button:has-text("Crimson Spider Lily")');
     await page.waitForTimeout(260);
-    await page.screenshot({ path: path.join(OUT_DIR, '02b-hd2d-cover-crimson-cat.png') });
-    console.log('✓ Captured 02b-hd2d-cover-crimson-cat.png');
+    await page.screenshot({ path: path.join(OUT_DIR, '02b-hd2d-cover-spider-lily.png') });
+    console.log('✓ Captured 02b-hd2d-cover-spider-lily.png');
 
     // 3. Unclasp -> Open Semi-3D Spread with High-Render Edo ASCII Banner & Eastward Kanji Mood Bar
     await page.click('button[aria-label="Unclasp and open book"]');
@@ -134,14 +134,21 @@ async function main() {
     await page.screenshot({ path: path.join(OUT_DIR, '05-hd2d-photo-polaroid-andon.png') });
     console.log('✓ Captured 05-hd2d-photo-polaroid-andon.png');
 
-    // 6. Octopath x Eastward 3-Plane 2.5D Diorama Library Shelf with Shoji Window, Eisen ASCII Plaque & Andon Lantern!
+    // 6. Chigaidana Two-Tier Edo Study Library Shelf — Golden Dusk + Live ASCII Easel
     await page.click('button[aria-label="Open Library Shelf"]');
     await page.waitForSelector('h1:has-text("SUTRA Library")');
     await page.hover('button[aria-label="Select Andon Evening Scroll"]');
     await page.mouse.move(620, 380);
     await page.waitForTimeout(350);
-    await page.screenshot({ path: path.join(OUT_DIR, '06-hd2d-octopath-shelf-diorama.png') });
-    console.log('✓ Captured 06-hd2d-octopath-shelf-diorama.png');
+    await page.screenshot({ path: path.join(OUT_DIR, '06-hd2d-chigaidana-shelf-dusk.png') });
+    console.log('✓ Captured 06-hd2d-chigaidana-shelf-dusk.png');
+
+    // 7. Toggle Shelf Lighting -> Moonlit Shoji + Glowing Warm Andon Lantern!
+    await page.click('button[aria-label="Toggle shelf lighting between Golden Dusk and Moonlit Shoji"]');
+    await page.hover('button[aria-label="Select Unsent Letters"]');
+    await page.waitForTimeout(350);
+    await page.screenshot({ path: path.join(OUT_DIR, '07-hd2d-chigaidana-shelf-moonlit.png') });
+    console.log('✓ Captured 07-hd2d-chigaidana-shelf-moonlit.png');
 
     const toastCount = await page.locator('.error-toast').count();
     if (toastCount > 0) {
