@@ -38,34 +38,6 @@ async function waitForServer(url, timeoutMs = 15000) {
   throw new Error(`Timed out waiting for preview server at ${url}`);
 }
 
-async function assertWebGlAsciiRendered(page, selector) {
-  const stats = await page.evaluate((sel) => {
-    const canvas = document.querySelector(sel);
-    if (!canvas || !(canvas instanceof HTMLCanvasElement)) {
-      return { ok: false, reason: 'canvas not found' };
-    }
-    const gl = canvas.getContext('webgl2');
-    if (!gl) {
-      return { ok: false, reason: 'webgl2 context missing' };
-    }
-    const w = canvas.width;
-    const h = canvas.height;
-    const pixels = new Uint8Array(w * h * 4);
-    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
-
-    // Transparent premultiplied WebGL2 ink shader: verify genuine inked pixels (alpha > 36)!
-    let inked = 0;
-    for (let i = 0; i < pixels.length; i += 16) {
-      if (pixels[i + 3] > 36) inked++;
-    }
-    return { ok: inked > 120, width: w, height: h, inkedSamples: inked };
-  }, selector);
-
-  if (!stats.ok) {
-    throw new Error(`WebGL2 canvas check failed for ${selector}: ${JSON.stringify(stats)}`);
-  }
-}
-
 async function main() {
   fs.mkdirSync(OUT_DIR, { recursive: true });
   const port = 4179;
@@ -86,11 +58,10 @@ async function main() {
     browser = await chromium.launch({
       executablePath: findBrowser(),
       headless: true,
-      args: ['--enable-webgl', '--use-gl=angle', '--enable-unsafe-swiftshader'],
     });
 
     const context = await browser.newContext({
-      viewport: { width: 1240, height: 820 },
+      viewport: { width: 1200, height: 800 },
       deviceScaleFactor: 2,
     });
     const page = await context.newPage();
@@ -109,67 +80,63 @@ async function main() {
 
     await page.goto(url, { waitUntil: 'networkidle' });
 
-    // 1. Pure Floating 3D Edo Book Cover — Edo Bamboo Tiger (hand-torn deckle Washi + hemp stitching + leather spine!)
-    await page.waitForSelector('button[aria-label="Unclasp & Open"]');
-    await page.waitForTimeout(900);
-    await page.screenshot({ path: path.join(OUT_DIR, '01-3d-floating-edo-tiger-cover.png') });
-    console.log('✓ Captured 01-3d-floating-edo-tiger-cover.png');
+    // 1. Floating Semi-3D Edo Book Cover — Okami x Eastward Bamboo Tiger!
+    await page.waitForSelector('h1:has-text("Daily Chronicle")');
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: path.join(OUT_DIR, '01-hd2d-cover-tiger.png') });
+    console.log('✓ Captured 01-hd2d-cover-tiger.png');
 
-    // 2. Cycle Cover Art Style -> Ancient Edo Snow Leopard (Yuki-hyō) on the 3D Floating Book!
-    await page.click('button[aria-label="Cycle Edo Cover Art Style"]');
-    await page.waitForTimeout(450);
-    await page.screenshot({ path: path.join(OUT_DIR, '02-3d-floating-snow-leopard-cover.png') });
-    console.log('✓ Captured 02-3d-floating-snow-leopard-cover.png');
+    // 2. Cover Art Picker Popover -> Previewing all 10 Edo Animals & Nature, picking Snow Leopard
+    await page.click('button[aria-label="Choose Cover Art"]');
+    await page.waitForSelector('[aria-label="Choose Edo Cover Art"]');
+    await page.waitForTimeout(200);
+    await page.screenshot({ path: path.join(OUT_DIR, '02-hd2d-cover-art-picker.png') });
+    console.log('✓ Captured 02-hd2d-cover-art-picker.png');
 
-    // 3. Unclasp -> Real 3D Arched & Hand-Deckled Open Spread (Transparent Ink-Soaked Tiger ASCII + Blended Stamps!)
+    await page.click('[aria-label="Choose Edo Cover Art"] button:has-text("Snow Leopard")');
+    await page.waitForTimeout(200);
+
+    // 3. Unclasp -> Clean Open Semi-3D Book with 1-Click Everyday Mood Bar & Blended Art!
     await page.click('button[aria-label="Unclasp & Open"]');
-    await page.waitForSelector('[aria-label="Left Page: The Day"]', { timeout: 6500 });
-    await page.waitForTimeout(650);
-    await assertWebGlAsciiRendered(page, '.sumi-plate canvas');
-    await page.screenshot({ path: path.join(OUT_DIR, '03-3d-open-blended-ink-spread.png') });
-    console.log('✓ Captured 03-3d-open-blended-ink-spread.png');
+    await page.waitForSelector('[aria-label="Left Page: The Day"]', { timeout: 2500 });
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: path.join(OUT_DIR, '03-hd2d-open-spread-moods.png') });
+    console.log('✓ Captured 03-hd2d-open-spread-moods.png');
 
-    // 4. Floating Workshop Popup -> Edo Tiger, Snow Leopard, Kitsune & Lantern Yōkai Dual-Tone ASCII Stamps!
-    await page.click('button.workshop-trigger');
-    await page.waitForSelector('[aria-label="SUTRA Ink & Stamp Workshop"]');
-    await page.click('button[aria-label="Warm Joy (Lantern Yōkai)"]');
-    await page.click('button[aria-label="Longing (Kitsune Yōkai)"]');
+    // 4. Pick "Good" (Happy Shiba Dog) + Add a real Photo Memory -> Washi-Taped Polaroid + toggle Woodblock Dither!
+    await page.click('button[role="radio"]:has-text("Good")');
+    await page.click('button.ctx-chip:has-text("#cozy")');
+    const samplePhoto = path.join(DESKTOP_DIR, 'public', 'assets', 'scenes', 'edo_bonsai.jpg');
+    await page.setInputFiles('input.hidden-file-input', samplePhoto);
+    await page.waitForSelector('.photo-mem canvas', { timeout: 2500 });
     await page.waitForTimeout(350);
-    await page.screenshot({ path: path.join(OUT_DIR, '04-floating-workshop-yokai-stamps.png') });
-    console.log('✓ Captured 04-floating-workshop-yokai-stamps.png');
+    await page.screenshot({ path: path.join(OUT_DIR, '04-hd2d-photo-polaroid-shiba.png') });
+    console.log('✓ Captured 04-hd2d-photo-polaroid-shiba.png');
 
-    // 5. Floating Workshop -> Paper & Ink Gallery -> Kitsune & Foxfire Yōkai in Braille 8x + Andon Oil-Lamp
-    await page.click('button.ws-tab:has-text("Paper & Ink")');
-    await page.click('button.sc-btn:has-text("Kitsune")');
-    await page.click('button.pal-btn:has-text("Andon Oil-Lamp")');
-    await page.waitForTimeout(550);
-    await assertWebGlAsciiRendered(page, '.ws-gallery-canvas canvas');
-    await page.screenshot({ path: path.join(OUT_DIR, '05-workshop-kitsune-yokai-gallery.png') });
-    console.log('✓ Captured 05-workshop-kitsune-yokai-gallery.png');
+    // Toggle the taped photo to 5-color Okami x Eastward Woodblock Dither & switch paper to Andon Oil-Lamp!
+    await page.hover('.photo-mem');
+    await page.click('.photo-mem button:has-text("Polaroid")');
+    await page.click('button[role="radio"]:has-text("Calm")');
+    await page.click('button[aria-label="Paper and folio options"]');
+    await page.click('button.paper-opt:has-text("Andon Oil-Lamp")');
+    await page.click('button[aria-label="Close Options"]');
+    await page.waitForTimeout(350);
+    await page.screenshot({ path: path.join(OUT_DIR, '05-hd2d-woodblock-photo-cat-andon.png') });
+    console.log('✓ Captured 05-hd2d-woodblock-photo-cat-andon.png');
 
-    // 6. Close Workshop & Flip Previous Folio -> Edo Snow Leopard Blended into Andon Oil-Lamp Washi!
-    await page.click('button[aria-label="Close Workshop"]');
-    await page.waitForTimeout(250);
-    await page.click('button[aria-label="Flip to previous spread"]');
-    await page.waitForTimeout(850);
-    await assertWebGlAsciiRendered(page, '.sumi-plate canvas');
-    await page.screenshot({ path: path.join(OUT_DIR, '06-3d-snow-leopard-andon-spread.png') });
-    console.log('✓ Captured 06-3d-snow-leopard-andon-spread.png');
-
-    // 7. Real 3D Spine-Out Library Shelf (hovering middle spine to slide it forward!)
+    // 6. Spine-Out Semi-3D Cedar Library Shelf with Potted Bonsai & Curled Sleeping Cat!
     await page.click('button[aria-label="Library Shelf"]');
     await page.waitForSelector('h1:has-text("SUTRA Library")');
-    await page.waitForTimeout(700);
-    await page.mouse.move(580, 410);
-    await page.waitForTimeout(450);
-    await page.screenshot({ path: path.join(OUT_DIR, '07-3d-spine-out-library-shelf.png') });
-    console.log('✓ Captured 07-3d-spine-out-library-shelf.png');
+    await page.hover('button[aria-label="Inspect Andon Evening Scroll"]');
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: path.join(OUT_DIR, '06-hd2d-spine-shelf-bonsai-cat.png') });
+    console.log('✓ Captured 06-hd2d-spine-shelf-bonsai-cat.png');
 
     if (errors.length > 0) {
       throw new Error(`Console/page errors detected:\n${errors.join('\n')}`);
     }
 
-    console.log('ALL SUTRA 3D PLAYWRIGHT WEBGL2 E2E & VISUAL ASSERTIONS PASSED.');
+    console.log('ALL SUTRA HD-2D SEMI-3D PLAYWRIGHT E2E & VISUAL ASSERTIONS PASSED.');
   } finally {
     if (browser) await browser.close();
     previewProc.kill();
