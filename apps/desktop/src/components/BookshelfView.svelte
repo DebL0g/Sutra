@@ -1,17 +1,23 @@
 <script lang="ts">
   /**
-   * Shiori-Grade Architectural Edo Shodana Library Showcase.
+   * Raw Physical Fanned Stack of Old Burnt Edo Wahon Books — ZERO Surrounding Box!
    *
-   * Harmonizes 100% with Shiori's translucent Shoji panel craft & gallery aesthetic:
-   * - ZERO cartoon clip-art SVGs
-   * - Warm illuminated cedar shelf ledges inside a rounded translucent Shoji chamber
-   * - Real patterned antique Edo Wahon volumes with delicate thin Yotsume-toji threads,
-   *   pasted Washi Daisen slips, crimson Hanko seals, and Shiori Velocity 3D Tilt!
+   * Directly floats your weathered, charred-edge thread-bound volumes on the desktop,
+   * each featuring coarse hemp stitching, vertical Yuji Syuku brush Daisen slips,
+   * carved crimson Hanko seals, and heavy high-render Braille-ASCII cover crests.
    */
 
-  import type { Book, BookTheme, CoverFabric, CreateBookRequest } from '../lib/bridge';
+  import {
+    closeWindow,
+    minimizeWindow,
+    startDragWindow,
+    type Book,
+    type BookTheme,
+    type CoverFabric,
+    type CreateBookRequest,
+  } from '../lib/bridge';
+  import { EDO_BRAILLE_STAMPS } from '../lib/edoAsciiStamps';
   import { playClaspSound, playPaperTurnSound } from '../lib/edoAudio';
-  import { magnetic, velocityTilt } from '../lib/sutraMotion';
   import { BOOK_THEMES, COVER_FABRICS } from '../lib/themes';
   import HankoSeal from './HankoSeal.svelte';
 
@@ -34,12 +40,20 @@
 
   const themes = Object.values(BOOK_THEMES);
   const fabrics = Object.values(COVER_FABRICS);
+  const CRESTS = [
+    EDO_BRAILLE_STAMPS.quiet_hope,
+    EDO_BRAILLE_STAMPS.serenity,
+    EDO_BRAILLE_STAMPS.melancholy,
+    EDO_BRAILLE_STAMPS.clarity,
+  ];
 
-  const shelfBooks = $derived(
-    books.map((book) => ({
+  const fannedBooks = $derived(
+    books.map((book, idx) => ({
       book,
       fabric: COVER_FABRICS[book.cover_fabric],
       palette: BOOK_THEMES[book.theme],
+      crest: CRESTS[idx % CRESTS.length],
+      tilt: idx === 0 ? -1.4 : idx === 1 ? 0.6 : 1.5,
     })),
   );
 
@@ -62,243 +76,244 @@
       submitting = false;
     }
   }
+
+  function handleDrag(e: PointerEvent) {
+    if (e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button, input, select')) return;
+    void startDragWindow();
+  }
 </script>
 
-<section class="shodana-chamber" aria-label="SUTRA Library">
-  <div class="shoji-library-panel">
-    <header class="panel-ribbon">
-      <div class="ribbon-left">
-        <span class="ribbon-kanji">書架</span>
-        <div>
-          <h1>SUTRA Library</h1>
-          <p>Hand-bound Edo Wahon volumes resting in your quiet sanctuary</p>
-        </div>
-      </div>
-
-      <button
-        type="button"
-        class="bind-toggle-btn"
-        onclick={() => (creating = !creating)}
-        {@attach magnetic(0.18)}
-      >
-        {creating ? 'Close Binder ×' : '＋ Bind New Volume'}
-      </button>
-    </header>
-
-    {#if creating}
-      <form
-        class="binder-drawer"
-        onsubmit={(e) => {
-          e.preventDefault();
-          void submitNewBook();
-        }}
-      >
-        <div class="binder-row">
-          <label>
-            <span>Volume Title</span>
-            <input type="text" bind:value={newTitle} placeholder="e.g. Autumn Reflections" required />
-          </label>
-          <label>
-            <span>Subtitle</span>
-            <input type="text" bind:value={newSubtitle} placeholder="e.g. Tea Notes & Quiet Days" />
-          </label>
-          <label class="narrow">
-            <span>Hanko</span>
-            <input type="text" maxlength="2" bind:value={newSeal} />
-          </label>
-        </div>
-
-        <div class="binder-row">
-          <label>
-            <span>Sanctuary World &amp; Paper</span>
-            <select bind:value={newTheme}>
-              {#each themes as t (t.id)}
-                <option value={t.id}>{t.kanji} · {t.name} ({t.worldName})</option>
-              {/each}
-            </select>
-          </label>
-          <label>
-            <span>Woodblock Cover Cloth</span>
-            <select bind:value={newFabric}>
-              {#each fabrics as f (f.id)}
-                <option value={f.id}>{f.name}</option>
-              {/each}
-            </select>
-          </label>
-          <button type="submit" class="bind-submit-btn" disabled={submitting}>
-            {submitting ? 'Stitching Silk…' : 'Bind Volume onto Shelf'}
-          </button>
-        </div>
-      </form>
-    {/if}
-
-    <!-- Illuminated Architectural Shodana Shelf Stage -->
-    <div class="shelf-stage">
-      <div class="shelf-whisper">सूत्र · A silk thread binds every fleeting day</div>
-
-      <div class="books-gallery-row">
-        {#each shelfBooks as item (item.book.id)}
-          <div class={['volume-slot', item.book.id === activeBookId && 'active']}>
-            <button
-              type="button"
-              class={['wahon-card', item.fabric.lightCover && 'light']}
-              style="
-                --b-tex: url('{item.fabric.textureUrl}');
-                --b-base: {item.fabric.base};
-                --b-accent: {item.palette.accent};
-              "
-              {@attach velocityTilt(7)}
-              onclick={() => {
-                playClaspSound();
-                onSelectBook(item.book, false);
-              }}
-              aria-label={`Inspect ${item.book.title} cover`}
-            >
-              <!-- Delicate Authentic Thin Yotsume-toji Spine Stitching -->
-              <svg class="mini-spine-svg" viewBox="0 0 22 280" preserveAspectRatio="none" aria-hidden="true">
-                <line x1="15" y1="10" x2="15" y2="270" stroke={item.fabric.stitch} stroke-width="1.6" />
-                <line x1="0" y1="10" x2="15" y2="10" stroke={item.fabric.stitch} stroke-width="1.6" />
-                <line x1="0" y1="270" x2="15" y2="270" stroke={item.fabric.stitch} stroke-width="1.6" />
-                {#each [62, 118, 174, 230] as sy (sy)}
-                  <line x1="0" y1={sy} x2="15" y2={sy} stroke={item.fabric.stitch} stroke-width="1.6" />
-                {/each}
-              </svg>
-
-              <div class="card-top-meta">
-                <span class="world-pill">{item.palette.worldName}</span>
-                <HankoSeal glyph={item.book.seal_inscription} size={30} filled={true} />
-              </div>
-
-              <div class="card-daisen">
-                <strong>{item.book.title}</strong>
-                {#if item.book.subtitle}
-                  <em>{item.book.subtitle}</em>
-                {/if}
-              </div>
-
-              <span class="card-paper-tag">{item.palette.kanji} · {item.palette.name}</span>
-            </button>
-
-            <div class="slot-actions">
-              <button
-                type="button"
-                class="slot-btn"
-                onclick={() => {
-                  playClaspSound();
-                  onSelectBook(item.book, false);
-                }}
-              >
-                Inspect Cover
-              </button>
-              <button
-                type="button"
-                class="slot-btn primary"
-                onclick={() => {
-                  playPaperTurnSound();
-                  onSelectBook(item.book, true);
-                }}
-              >
-                Open →
-              </button>
-            </div>
-          </div>
-        {/each}
-      </div>
-
-      <!-- Sculpted Illuminated Cedar Shelf Ledge -->
-      <div class="cedar-shelf-ledge" aria-hidden="true">
-        <div class="ledge-glow"></div>
+<!-- ZERO Surrounding Box: Only Your Weathered Burnt Edo Books Fanned Directly on Desktop! -->
+<section
+  class="burnt-stack-stage"
+  aria-label="SUTRA Volumes"
+  role="presentation"
+  onpointerdown={handleDrag}
+>
+  <!-- Torn Burnt Paper Slips Floating Lightly Above the Stack -->
+  <div class="stack-top-scraps">
+    <div class="stack-title-scrap">
+      <HankoSeal glyph="書架" size={32} filled={true} />
+      <div>
+        <h1>SUTRA Library</h1>
+        <span>Weathered thread-bound volumes</span>
       </div>
     </div>
+
+    <div class="stack-ctrl-scraps">
+      <button type="button" class="torn-action-scrap" onclick={() => (creating = !creating)}>
+        {creating ? 'Close Binder ×' : '＋ Bind New Volume'}
+      </button>
+      <button type="button" class="scrap-dot" onclick={() => void minimizeWindow()} aria-label="Minimize">−</button>
+      <button type="button" class="scrap-dot close" onclick={() => void closeWindow()} aria-label="Close">×</button>
+    </div>
+  </div>
+
+  {#if creating}
+    <form
+      class="torn-binder-sheet"
+      onsubmit={(e) => {
+        e.preventDefault();
+        void submitNewBook();
+      }}
+    >
+      <div class="binder-row">
+        <label>
+          <span>Volume Title</span>
+          <input type="text" bind:value={newTitle} placeholder="e.g. Autumn Reflections" required />
+        </label>
+        <label>
+          <span>Subtitle</span>
+          <input type="text" bind:value={newSubtitle} placeholder="e.g. Ash Notes & Quiet Days" />
+        </label>
+        <label class="narrow">
+          <span>Seal</span>
+          <input type="text" maxlength="2" bind:value={newSeal} />
+        </label>
+      </div>
+      <div class="binder-row">
+        <label>
+          <span>Singed Paper</span>
+          <select bind:value={newTheme}>
+            {#each themes as t (t.id)}
+              <option value={t.id}>{t.kanji} · {t.name}</option>
+            {/each}
+          </select>
+        </label>
+        <label>
+          <span>Weathered Cloth</span>
+          <select bind:value={newFabric}>
+            {#each fabrics as f (f.id)}
+              <option value={f.id}>{f.name}</option>
+            {/each}
+          </select>
+        </label>
+        <button type="submit" class="torn-submit-btn" disabled={submitting}>
+          {submitting ? 'Stitching Hemp…' : 'Bind Volume onto Shelf'}
+        </button>
+      </div>
+    </form>
+  {/if}
+
+  <!-- Fanned Physical Burnt Edo Wahon Volumes Resting Directly on Desk -->
+  <div class="fanned-volumes-row">
+    {#each fannedBooks as item (item.book.id)}
+      <div class={['volume-unit', item.book.id === activeBookId && 'active']} style="--tilt: {item.tilt}deg;">
+        <button
+          type="button"
+          class={['burnt-volume-cover', item.fabric.lightCover && 'light']}
+          style="
+            --b-tex: url('{item.fabric.textureUrl}');
+            --b-base: {item.fabric.base};
+          "
+          onclick={() => {
+            playClaspSound();
+            onSelectBook(item.book, false);
+          }}
+          aria-label={`Inspect ${item.book.title} cover`}
+        >
+          <!-- Coarse Hand-Tied Hemp Spine Thread -->
+          <svg class="mini-hemp-svg" viewBox="0 0 24 310" preserveAspectRatio="none" aria-hidden="true">
+            <line x1="17" y1="12" x2="17" y2="298" stroke={item.fabric.stitch} stroke-width="1.8" />
+            <line x1="0" y1="12" x2="17" y2="12" stroke={item.fabric.stitch} stroke-width="1.8" />
+            <line x1="0" y1="298" x2="17" y2="298" stroke={item.fabric.stitch} stroke-width="1.8" />
+            {#each [68, 130, 192, 254] as sy (sy)}
+              <line x1="0" y1={sy} x2="17" y2={sy} stroke={item.fabric.stitch} stroke-width="1.8" />
+              <circle cx="17" cy={sy} r="2.2" fill="#120b06" />
+            {/each}
+          </svg>
+
+          <div class="vol-top">
+            <div class="vol-daisen">
+              <strong>{item.book.title}</strong>
+              {#if item.book.subtitle}
+                <em>{item.book.subtitle}</em>
+              {/if}
+            </div>
+            <HankoSeal glyph={item.book.seal_inscription} size={30} filled={true} />
+          </div>
+
+          <!-- Heavy High-Render Braille-ASCII Woodblock Crest Pasted on Cover -->
+          <div class="vol-ascii-plate">
+            <pre>{item.crest}</pre>
+          </div>
+
+          <span class="vol-paper-tag">{item.palette.kanji} · {item.palette.name}</span>
+        </button>
+
+        <div class="vol-actions">
+          <button
+            type="button"
+            class="vol-slip-btn"
+            onclick={() => {
+              playClaspSound();
+              onSelectBook(item.book, false);
+            }}
+          >
+            Cover
+          </button>
+          <button
+            type="button"
+            class="vol-slip-btn open"
+            onclick={() => {
+              playPaperTurnSound();
+              onSelectBook(item.book, true);
+            }}
+          >
+            Open →
+          </button>
+        </div>
+      </div>
+    {/each}
   </div>
 </section>
 
 <style>
-  .shodana-chamber {
+  .burnt-stack-stage {
     width: 100%;
     height: 100%;
-    padding: 4px 16px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-
-  .shoji-library-panel {
-    width: min(1060px, 96%);
-    height: min(650px, 96%);
-    border-radius: 18px;
-    background: var(--shoji-bg);
-    border: 1px solid color-mix(in srgb, var(--accent-2) 26%, var(--shoji-border));
-    box-shadow:
-      0 24px 56px rgba(0, 0, 0, 0.48),
-      inset 0 1px 0 rgba(255, 248, 232, 0.1);
+    padding: 20px 28px;
     display: flex;
     flex-direction: column;
-    overflow: hidden;
+    align-items: center;
+    justify-content: center;
+    gap: 18px;
   }
 
-  .panel-ribbon {
-    padding: 12px 20px;
-    background: var(--shoji-ribbon);
-    border-bottom: 1px solid var(--shoji-border);
+  .stack-top-scraps {
+    width: min(920px, 95%);
     display: flex;
     justify-content: space-between;
     align-items: center;
     gap: 12px;
   }
 
-  .ribbon-left {
+  .stack-title-scrap {
     display: flex;
     align-items: center;
-    gap: 12px;
+    gap: 10px;
+    padding: 7px 14px;
+    background-color: #dfcfa9;
+    background-image: url('/assets/materials/burnt_washi_page.jpg');
+    background-size: cover;
+    border: 1.4px solid #352315;
+    box-shadow: 0 6px 14px rgba(12, 7, 3, 0.28);
   }
 
-  .ribbon-kanji {
-    width: 38px;
-    height: 38px;
-    border-radius: 10px;
+  .stack-title-scrap h1 {
+    margin: 0;
+    font-family: var(--font-brush);
+    font-size: 1.24rem;
+    font-weight: 400;
+    color: #1b130d;
+  }
+
+  .stack-title-scrap span {
+    font-size: 0.7rem;
+    color: #543e29;
+  }
+
+  .stack-ctrl-scraps {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .torn-action-scrap {
+    background: #8f261b;
+    color: #f4e6ca;
+    border: 1.4px solid #44130d;
+    padding: 6px 14px;
+    font-family: var(--font-brush);
+    font-size: 0.82rem;
+    cursor: pointer;
+    box-shadow: 0 5px 12px rgba(12, 7, 3, 0.3);
+  }
+
+  .scrap-dot {
+    width: 24px;
+    height: 24px;
+    border: 1.2px solid #352315;
+    background: #dfcfa9;
+    color: #1f150e;
+    font-size: 0.78rem;
     display: grid;
     place-items: center;
-    background: var(--accent-soft);
-    border: 1px solid var(--accent-glow);
-    color: var(--accent-2);
-    font-family: var(--font-display);
-    font-size: 14px;
-    font-weight: 600;
-  }
-
-  .ribbon-left h1 {
-    margin: 0;
-    font-family: var(--font-display);
-    font-size: 1.24rem;
-    font-weight: 600;
-    color: var(--text-light);
-  }
-
-  .ribbon-left p {
-    margin: 2px 0 0;
-    font-family: var(--font-brand);
-    font-size: 0.94rem;
-    font-style: italic;
-    color: var(--text-light-muted);
-  }
-
-  .bind-toggle-btn {
-    background: linear-gradient(120deg, var(--accent), var(--accent-2));
-    border: none;
-    color: #141210;
-    font-weight: 600;
-    font-size: 12px;
-    padding: 7px 15px;
-    border-radius: 9px;
     cursor: pointer;
-    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
   }
 
-  .binder-drawer {
-    padding: 14px 20px;
-    background: rgba(10, 12, 14, 0.56);
-    border-bottom: 1px solid var(--shoji-border);
+  .scrap-dot.close:hover { background: #8f261b; color: #fff6e8; }
+
+  .torn-binder-sheet {
+    width: min(920px, 95%);
+    padding: 12px 16px;
+    background-color: #dfcfa9;
+    background-image: url('/assets/materials/burnt_washi_page.jpg');
+    background-size: cover;
+    border: 1.6px solid #2b1d12;
+    box-shadow: 0 12px 24px rgba(12, 7, 3, 0.32);
     display: flex;
     flex-direction: column;
     gap: 10px;
@@ -313,63 +328,39 @@
 
   .binder-row label {
     flex: 1;
-    min-width: 170px;
+    min-width: 160px;
     display: flex;
     flex-direction: column;
-    gap: 4px;
-    font-size: 11px;
-    color: var(--text-light-muted);
+    gap: 3px;
+    font-family: var(--font-brush);
+    font-size: 0.76rem;
+    color: #463320;
   }
 
-  .binder-row label.narrow {
-    flex: 0 0 72px;
-    min-width: 72px;
-  }
+  .binder-row label.narrow { flex: 0 0 68px; min-width: 68px; }
 
   .binder-row input,
   .binder-row select {
-    background: rgba(255, 248, 232, 0.06);
-    border: 1px solid var(--shoji-border);
-    color: var(--text-light);
-    padding: 7px 10px;
-    border-radius: 8px;
+    background: rgba(246, 236, 212, 0.82);
+    border: 1.2px solid #3c2918;
+    color: #1c130c;
+    padding: 6px 8px;
     font-family: var(--font-serif);
-    font-size: 12.5px;
+    font-size: 0.8rem;
     user-select: text;
   }
 
-  .bind-submit-btn {
-    background: var(--accent-soft);
-    border: 1px solid var(--accent-glow);
-    color: var(--text-light);
-    padding: 8px 16px;
-    border-radius: 8px;
-    font-size: 12px;
+  .torn-submit-btn {
+    background: #241810;
+    color: #f0e1c2;
+    border: none;
+    padding: 7px 15px;
+    font-family: var(--font-brush);
+    font-size: 0.82rem;
     cursor: pointer;
   }
 
-  .shelf-stage {
-    flex: 1;
-    min-height: 0;
-    padding: 20px 32px 24px;
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    gap: 18px;
-    overflow-y: auto;
-  }
-
-  .shelf-whisper {
-    text-align: center;
-    font-family: var(--font-brand);
-    font-size: 1rem;
-    font-style: italic;
-    letter-spacing: 0.08em;
-    color: var(--accent-2);
-    opacity: 0.85;
-  }
-
-  .books-gallery-row {
+  .fanned-volumes-row {
     display: flex;
     justify-content: center;
     align-items: flex-end;
@@ -377,152 +368,136 @@
     flex-wrap: wrap;
   }
 
-  .volume-slot {
-    width: 214px;
+  .volume-unit {
+    width: 240px;
     display: flex;
     flex-direction: column;
-    gap: 10px;
-  }
-
-  .wahon-card {
-    position: relative;
-    height: 286px;
-    padding: 14px 14px 12px 28px;
-    text-align: left;
-    background-color: var(--b-base);
-    background-image: var(--b-tex);
-    background-size: cover;
-    border: 1px solid rgba(246, 232, 206, 0.24);
-    border-radius: 4px 10px 10px 4px;
-    display: flex;
-    flex-direction: column;
-    justify-content: space-between;
-    overflow: hidden;
-    cursor: pointer;
-    box-shadow:
-      8px 0 0 #efe4d0,
-      12px 16px 34px rgba(0, 0, 0, 0.48);
-    transition: border-color 0.2s var(--ease), box-shadow 0.2s var(--ease);
+    gap: 8px;
+    transform: rotate(var(--tilt, 0deg));
+    transition: transform 0.2s var(--ease);
     will-change: transform;
   }
 
-  .volume-slot.active .wahon-card {
-    border-color: var(--accent-2);
-    box-shadow:
-      8px 0 0 #efe4d0,
-      0 0 0 2px var(--accent-glow),
-      12px 18px 36px rgba(0, 0, 0, 0.56);
+  .volume-unit:hover {
+    transform: rotate(0deg) translate3d(0, -8px, 0);
   }
 
-  .mini-spine-svg {
+  .burnt-volume-cover {
+    position: relative;
+    height: 320px;
+    padding: 14px 14px 12px 30px;
+    text-align: left;
+    background-color: var(--b-base);
+    background-image:
+      radial-gradient(ellipse at 50% 50%, transparent 45%, rgba(14, 8, 3, 0.45) 100%),
+      var(--b-tex);
+    background-size: 100% 100%, cover;
+    border: 1.6px solid #24170d;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 10px;
+    overflow: hidden;
+    cursor: pointer;
+    box-shadow:
+      8px 0 0 #ccb892,
+      10px 14px 28px rgba(12, 7, 3, 0.48);
+  }
+
+  .volume-unit.active .burnt-volume-cover {
+    outline: 2px solid #9b291e;
+    outline-offset: 2px;
+  }
+
+  .mini-hemp-svg {
     position: absolute;
     left: 0;
     top: 0;
-    width: 22px;
+    width: 24px;
     height: 100%;
     pointer-events: none;
   }
 
-  .card-top-meta {
+  .vol-top {
     display: flex;
     justify-content: space-between;
     align-items: flex-start;
-    gap: 6px;
+    gap: 8px;
   }
 
-  .world-pill {
-    font-family: var(--font-mono);
-    font-size: 9.5px;
-    padding: 2px 7px;
-    border-radius: 99px;
-    background: rgba(14, 16, 18, 0.62);
-    color: #f6efe2;
-    border: 1px solid rgba(255, 248, 232, 0.2);
-  }
-
-  .card-daisen {
-    background-color: #f5ede0;
-    background-image: url('/assets/materials/edo_washi_page.jpg');
+  .vol-daisen {
+    flex: 1;
+    background-color: #dfcfa9;
+    background-image: url('/assets/materials/burnt_washi_page.jpg');
     background-size: cover;
-    border: 1.4px solid #261e17;
-    outline: 1px solid rgba(181, 58, 45, 0.35);
+    border: 1.4px solid #1f150d;
+    outline: 1px solid rgba(155, 41, 30, 0.4);
     outline-offset: -3px;
-    padding: 9px 10px;
-    color: #221b15;
+    padding: 7px 8px;
+    color: #1a120c;
     display: flex;
     flex-direction: column;
     gap: 2px;
-    box-shadow: 0 6px 14px rgba(0, 0, 0, 0.28);
   }
 
-  .card-daisen strong {
-    font-family: var(--font-display);
-    font-size: 0.94rem;
-    line-height: 1.18;
+  .vol-daisen strong { font-family: var(--font-brush); font-size: 0.96rem; font-weight: 400; line-height: 1.15; }
+  .vol-daisen em { font-size: 0.66rem; color: #4e3a26; }
+
+  .vol-ascii-plate {
+    flex: 1;
+    background-color: #dfcfa9;
+    background-image: url('/assets/materials/burnt_washi_page.jpg');
+    background-size: cover;
+    border: 1.4px solid #1f150d;
+    display: grid;
+    place-items: center;
+    padding: 6px;
+    overflow: hidden;
   }
 
-  .card-daisen em {
-    font-family: var(--font-brand);
-    font-size: 0.84rem;
-    color: #5c4d3e;
-  }
-
-  .card-paper-tag {
+  .vol-ascii-plate pre {
+    margin: 0;
     font-family: var(--font-mono);
-    font-size: 10px;
-    color: rgba(250, 244, 232, 0.92);
-    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.7);
+    font-size: 0.62rem;
+    line-height: 0.94;
+    color: #1a120c;
+    letter-spacing: -0.02em;
   }
 
-  .wahon-card.light .card-paper-tag {
-    color: #46392c;
-    text-shadow: none;
+  .vol-paper-tag {
+    font-family: var(--font-mono);
+    font-size: 0.6rem;
+    color: rgba(244, 232, 206, 0.96);
+    text-shadow: 0 1px 2px rgba(10, 6, 3, 0.88);
   }
 
-  .slot-actions {
+  .burnt-volume-cover.light .vol-paper-tag {
+    color: rgba(244, 232, 206, 0.96);
+    text-shadow: 0 1px 3px rgba(10, 6, 3, 0.92);
+  }
+
+  .vol-actions {
     display: flex;
     gap: 6px;
   }
 
-  .slot-btn {
+  .vol-slip-btn {
     flex: 1;
-    background: rgba(255, 248, 232, 0.06);
-    border: 1px solid var(--shoji-border);
-    color: var(--text-light-muted);
-    font-size: 11.5px;
-    padding: 6px 8px;
-    border-radius: 8px;
+    background-color: #dfcfa9;
+    background-image: url('/assets/materials/burnt_washi_page.jpg');
+    background-size: cover;
+    border: 1.2px solid #352315;
+    color: #1f150d;
+    font-family: var(--font-brush);
+    font-size: 0.78rem;
+    padding: 5px 8px;
     cursor: pointer;
-    transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+    box-shadow: 0 4px 10px rgba(12, 7, 3, 0.24);
   }
 
-  .slot-btn:hover {
-    color: var(--text-light);
-    border-color: var(--accent-glow);
-  }
-
-  .slot-btn.primary {
-    background: var(--accent-soft);
-    border-color: var(--accent-glow);
-    color: var(--accent-2);
-    font-weight: 600;
-  }
-
-  .cedar-shelf-ledge {
-    position: relative;
-    height: 16px;
-    margin: -6px 12px 0;
-    border-radius: 6px;
-    background: linear-gradient(180deg, #6b4931 0%, #442c1c 58%, #26180f 100%);
-    border: 1px solid rgba(246, 232, 206, 0.16);
-    box-shadow: 0 14px 28px rgba(0, 0, 0, 0.56);
-  }
-
-  .ledge-glow {
-    position: absolute;
-    inset: 0 24px auto;
-    height: 1px;
-    background: linear-gradient(90deg, transparent, var(--accent-2), transparent);
-    opacity: 0.45;
+  .vol-slip-btn.open {
+    background: #241810;
+    color: #f0e1c2;
+    border-color: #241810;
   }
 </style>

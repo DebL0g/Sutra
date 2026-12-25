@@ -1,8 +1,13 @@
 <script lang="ts">
+  /**
+   * Rough, Burnt-Edge, Unpolished Antique Edo Wahon Cover — Book-Only Floating UI.
+   * ZERO top bar, ZERO outside frame, ZERO pixel art — only the old charred thread-bound book.
+   */
+
   import type { Book, SumiSceneKind } from '../lib/bridge';
+  import { closeWindow, minimizeWindow, startDragWindow } from '../lib/bridge';
   import { playClaspSound } from '../lib/edoAudio';
   import type { AsciiRenderMode } from '../lib/gpuAsciiEngine';
-  import { magnetic, velocityTilt } from '../lib/sutraMotion';
   import { BOOK_THEMES, COVER_FABRICS, SCENE_CATALOG } from '../lib/themes';
   import HankoSeal from './HankoSeal.svelte';
   import SumiAsciiCanvas from './SumiAsciiCanvas.svelte';
@@ -42,32 +47,51 @@
       onOpen();
       setTimeout(() => {
         unclasping = false;
-      }, 540);
+      }, 520);
     }, 110);
+  }
+
+  function handleDrag(e: PointerEvent) {
+    if (e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button')) return;
+    void startDragWindow();
   }
 </script>
 
-<div class="cover-sanctuary-stage">
-  <div class={['wahon-volume', opening && 'opening']} {@attach velocityTilt(5)}>
-    <!-- Folded Fukurotoji Multi-Leaf Fore-Edge Stack -->
-    <div class="fukurotoji-edge-right" aria-hidden="true"></div>
-    <div class="fukurotoji-edge-bottom" aria-hidden="true"></div>
+<div class="burnt-cover-stage" role="presentation" onpointerdown={handleDrag}>
+  <div class={['burnt-wahon-book', opening && 'opening']}>
+    <!-- Torn Paper Bookmark Scrap Sticking Out Top Edge to Switch Volumes -->
+    <button
+      type="button"
+      class="torn-top-slip"
+      onclick={onOpenShelf}
+      aria-label="Library Shelf"
+      title="Open Fanned Stack of Edo Volumes"
+    >
+      <span class="slip-seal">書架</span>
+      <span>Books</span>
+    </button>
 
-    <!-- Sunlit Cream Kozo Washi Endpaper revealed cleanly as cover unfolds in 3D -->
+    <!-- Folded Rough Singed Multi-Leaf Fore-Edge Stack -->
+    <div class="charred-edge-right" aria-hidden="true"></div>
+    <div class="charred-edge-bottom" aria-hidden="true"></div>
+
+    <!-- Smoked Burnt Washi Inner Endpaper Revealed on 3D Unfold -->
     <div
-      class="washi-endpaper"
+      class="burnt-endpaper"
       style="background-color: {palette.paperBase}; color: {palette.inkPrimary};"
       aria-hidden="true"
     >
-      <div class="endpaper-frame">
-        <HankoSeal glyph={book.seal_inscription} size={56} title="Endpaper Seal" />
-        <span class="endpaper-whisper">सूत्र · Unfolding Washi…</span>
+      <div class="endpaper-woodblock">
+        <HankoSeal glyph={book.seal_inscription} size={58} title="Endpaper Seal" />
+        <span>経 · Unfolding Scorched Washi…</span>
       </div>
     </div>
 
-    <!-- Authentic Antique Edo Wahon Front Cover -->
+    <!-- Rough Weathered Scorched Edo Wahon Front Cover -->
     <article
-      class={['wahon-cover', opening && 'opening', fabric.lightCover && 'light-cover']}
+      class={['burnt-front-cover', opening && 'opening', fabric.lightCover && 'light-cover']}
       style="
         --cover-tex: url('{fabric.textureUrl}');
         --cover-tint: {fabric.tintOverlay};
@@ -75,30 +99,52 @@
       "
       aria-label="SUTRA Journal Cover"
     >
-      <!-- Authentic Delicate Thin-Thread Yotsume-toji Spine Stitching -->
-      <svg class="delicate-yotsume" viewBox="0 0 44 620" preserveAspectRatio="none" aria-hidden="true">
-        <line x1="35" y1="0" x2="35" y2="620" stroke="rgba(14, 10, 8, 0.28)" stroke-width="1.4" />
-        <line x1="36.5" y1="0" x2="36.5" y2="620" stroke="rgba(255, 250, 238, 0.14)" stroke-width="0.9" />
-        <line x1="24" y1="18" x2="24" y2="602" stroke={fabric.stitch} stroke-width="2" opacity="0.9" />
-        <line x1="0" y1="18" x2="25" y2="18" stroke={fabric.stitch} stroke-width="2" opacity="0.9" />
-        <line x1="0" y1="602" x2="25" y2="602" stroke={fabric.stitch} stroke-width="2" opacity="0.9" />
-        {#each [124, 248, 372, 496] as y (y)}
-          <line x1="0" y1={y + 1.4} x2="24" y2={y + 1.4} stroke="rgba(12, 8, 5, 0.42)" stroke-width="2.4" />
-          <line x1="0" y1={y} x2="24.5" y2={y} stroke={fabric.stitch} stroke-width="2.1" stroke-linecap="round" />
-          <circle cx="24" cy={y} r="2.1" fill="#18120d" />
+      <!-- Discreet Weathered Ink Marks Stamped on the Upper-Right Cover Margin for Drag/Min/Close -->
+      <div class="cover-ink-marks" aria-label="Book window controls">
+        <button
+          type="button"
+          class="ink-mark drag"
+          onpointerdown={(e) => {
+            e.stopPropagation();
+            void startDragWindow();
+          }}
+          title="Drag book across desktop"
+          aria-label="Drag book"
+        >
+          ✥
+        </button>
+        <button type="button" class="ink-mark" onclick={() => void minimizeWindow()} aria-label="Minimize">−</button>
+        <button type="button" class="ink-mark close" onclick={() => void closeWindow()} aria-label="Close">×</button>
+      </div>
+
+      <!-- Coarse Hand-Tied Raw Hemp Yotsume-toji Stab Stitching -->
+      <svg class="raw-hemp-binding" viewBox="0 0 48 630" preserveAspectRatio="none" aria-hidden="true">
+        <!-- Scorched wear groove along the folding hinge -->
+        <rect x="36" y="0" width="3" height="630" fill="rgba(10, 6, 3, 0.42)" />
+        <!-- Raw uneven hemp vertical stitch thread -->
+        <path d="M26 16 Q25 180 26.5 340 Q25.5 490 26 614" fill="none" stroke={fabric.stitch} stroke-width="2.4" opacity="0.88" />
+        <!-- Corner wraps -->
+        <line x1="0" y1="16" x2="27" y2="17" stroke={fabric.stitch} stroke-width="2.4" opacity="0.88" />
+        <line x1="0" y1="614" x2="27" y2="613" stroke={fabric.stitch} stroke-width="2.4" opacity="0.88" />
+        <!-- Four rough needle eyelets & pulled hemp ties -->
+        {#each [124, 248, 376, 502] as y (y)}
+          <line x1="0" y1={y + 2} x2="26" y2={y + 2} stroke="rgba(8, 4, 2, 0.58)" stroke-width="3" />
+          <line x1="0" y1={y} x2="27" y2={y - 0.5} stroke={fabric.stitch} stroke-width="2.4" stroke-linecap="round" />
+          <circle cx="26" cy={y} r="3.1" fill="#120b06" />
         {/each}
       </svg>
 
-      <div class="cover-face">
-        <div class="cover-header-band">
+      <!-- Cover Face: Rough Pasted Burnt-Washi Daisen + Heavy High-Render ASCII Plate -->
+      <div class="cover-body">
+        <div class="cover-top-band">
           <button
             type="button"
-            class="daisen-strip"
+            class="rough-daisen"
             onclick={triggerOpen}
             aria-label={`Open ${book.title}`}
           >
-            <span class="daisen-inner">
-              <span class="daisen-kicker">SUTRA · 経</span>
+            <span class="daisen-box">
+              <span class="daisen-kicker">SUTRA · 古経</span>
               <h1>{book.title}</h1>
               {#if book.subtitle}
                 <p>{book.subtitle}</p>
@@ -106,53 +152,47 @@
             </span>
           </button>
 
-          <div class="cover-corner-stamp">
+          <div class="cover-chop-col">
             <HankoSeal glyph={book.seal_inscription} size={46} title="Book Seal" filled={true} />
-            <span class="folio-tag">{palette.kanji} · {entryCount} {entryCount === 1 ? 'folio' : 'folios'}</span>
+            <span class="folio-ink">{palette.kanji} · {entryCount} {entryCount === 1 ? 'leaf' : 'leaves'}</span>
           </div>
         </div>
 
-        <!-- Pasted Aged-Washi Ezōshi Woodblock ASCII Art Plate (Zero black screen, locked 60fps!) -->
+        <!-- Heavy High-Render WebGL2 ASCII Woodblock Plate Pasted onto Charred Cover -->
         <button
           type="button"
           class="ezoshi-washi-plate"
           onclick={triggerOpen}
           aria-label="Open book from Sumi-e cover engraving"
         >
-          <div class="ezoshi-kyokaku-frame">
+          <div class="woodblock-frame">
             <SumiAsciiCanvas
               scene={coverScene}
               theme={book.theme}
               mode={asciiMode}
-              intensity={0.82}
-              densityScale={1.08}
+              intensity={0.86}
+              densityScale={1.1}
               paused={isAnimating}
               ariaLabel="Sumi-e cover ASCII engraving"
             />
-            <span class="ezoshi-tanzaku">{sceneMeta.kanji} · {sceneMeta.name}</span>
+            <span class="plate-chop">{sceneMeta.kanji} · {sceneMeta.name}</span>
           </div>
         </button>
 
-        <div class="cover-foot-row">
-          <button type="button" class="cover-ghost-link" onclick={onOpenShelf} {@attach magnetic(0.18)}>
-            書架 Switch Volume
-          </button>
-          <span class="cover-open-whisper">Unclasp ivory toggle to open</span>
-        </div>
+        <span class="cover-hint">Click the bone toggle or cover to unfold</span>
       </div>
 
-      <!-- Sculpted Ivory Bone Kohaze Toggle Clasp + Crimson Silk Cord -->
+      <!-- Rough Carved Bone Kohaze Toggle Clasp + Frayed Crimson Cord -->
       <button
         type="button"
         class={['kohaze-clasp', unclasping && 'unclasping']}
         onclick={triggerOpen}
-        {@attach magnetic(0.26)}
         aria-label="Unclasp & Open"
-        title="Unclasp ivory toggle to open volume"
+        title="Unclasp bone toggle to open book"
       >
-        <span class="crimson-cord" aria-hidden="true"></span>
-        <span class="ivory-toggle" aria-hidden="true">
-          <span class="toggle-band"></span>
+        <span class="cord-loop" aria-hidden="true"></span>
+        <span class="bone-toggle" aria-hidden="true">
+          <span class="bone-wrap"></span>
         </span>
       </button>
     </article>
@@ -160,280 +200,310 @@
 </div>
 
 <style>
-  .cover-sanctuary-stage {
+  .burnt-cover-stage {
     width: 100%;
     height: 100%;
     display: grid;
     place-items: center;
+    padding: 30px 34px 24px 24px;
     perspective: 2200px;
   }
 
-  .wahon-volume {
+  .burnt-wahon-book {
     position: relative;
-    width: min(468px, 84vw);
-    height: min(618px, 76vh);
+    width: min(472px, 88vw);
+    height: min(624px, 86vh);
     transform-style: preserve-3d;
     will-change: transform;
   }
 
-  .fukurotoji-edge-right {
+  /* Torn Burnt Paper Bookmark Slip Protruding from Top of Book */
+  .torn-top-slip {
     position: absolute;
-    top: 7px;
+    top: -28px;
+    left: 56px;
+    height: 33px;
+    padding: 4px 13px 5px;
+    background-color: #dfd0b0;
+    background-image: url('/assets/materials/burnt_washi_page.jpg');
+    background-size: cover;
+    border: 1.4px solid #3c2918;
+    border-bottom: none;
+    color: #1f160f;
+    font-family: var(--font-brush);
+    font-size: 0.78rem;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    box-shadow: 0 -4px 12px rgba(18, 10, 4, 0.28);
+    transition: transform 0.16s var(--ease);
+    z-index: 1;
+  }
+
+  .torn-top-slip:hover {
+    transform: translate3d(0, -4px, 0);
+  }
+
+  .slip-seal {
+    color: #9b291e;
+    font-weight: 700;
+  }
+
+  .charred-edge-right {
+    position: absolute;
+    top: 6px;
     bottom: 5px;
-    right: -11px;
-    width: 12px;
+    right: -12px;
+    width: 13px;
     background: repeating-linear-gradient(
       90deg,
-      #dfd4bf 0px,
-      #f6efe2 1.6px,
-      #cbbfa7 2.4px,
-      #f2e9d8 4px
+      #8e7450 0px,
+      #d8c5a0 1.6px,
+      #6b5335 2.4px,
+      #cdb78f 4px
     );
-    border-radius: 0 3px 3px 0;
-    box-shadow: 6px 10px 24px rgba(0, 0, 0, 0.45);
+    box-shadow:
+      inset 3px 0 5px rgba(24, 14, 6, 0.45),
+      6px 9px 18px rgba(14, 8, 4, 0.44);
   }
 
-  .fukurotoji-edge-bottom {
+  .charred-edge-bottom {
     position: absolute;
-    left: 12px;
-    right: -9px;
-    bottom: -10px;
-    height: 11px;
+    left: 10px;
+    right: -10px;
+    bottom: -11px;
+    height: 12px;
     background: repeating-linear-gradient(
       180deg,
-      #dfd4bf 0px,
-      #f6efe2 2px,
-      #c9bca4 3.2px
+      #8a6f4c 0px,
+      #d6c29b 2px,
+      #5f482c 3.2px
     );
-    border-radius: 0 0 4px 2px;
-    box-shadow: 0 18px 36px rgba(0, 0, 0, 0.56);
+    box-shadow:
+      inset 0 3px 5px rgba(24, 14, 6, 0.45),
+      0 14px 28px rgba(14, 8, 4, 0.48);
   }
 
-  .washi-endpaper {
+  .burnt-endpaper {
     position: absolute;
     inset: 3px 0 2px 6px;
-    background-image: url('/assets/materials/edo_washi_page.jpg');
+    background-image: url('/assets/materials/burnt_washi_page.jpg');
     background-size: cover;
-    border-radius: 2px 6px 6px 2px;
     padding: 20px;
     display: flex;
-    box-shadow: inset 20px 0 32px rgba(48, 34, 18, 0.2);
+    box-shadow: inset 24px 0 36px rgba(32, 18, 8, 0.34);
   }
 
-  .endpaper-frame {
+  .endpaper-woodblock {
     flex: 1;
-    border: 1.5px solid rgba(36, 28, 22, 0.55);
-    outline: 1px solid rgba(36, 28, 22, 0.24);
+    border: 2px solid rgba(28, 19, 12, 0.68);
+    outline: 1px solid rgba(28, 19, 12, 0.3);
     outline-offset: -4px;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
     gap: 12px;
+    font-family: var(--font-brush);
+    font-size: 0.92rem;
   }
 
-  .endpaper-whisper {
-    font-family: var(--font-brand);
-    font-size: 1rem;
-    font-style: italic;
-    letter-spacing: 0.1em;
-    opacity: 0.78;
-  }
-
-  .wahon-cover {
+  .burnt-front-cover {
     position: relative;
     width: 100%;
     height: 100%;
     display: grid;
-    grid-template-columns: 42px 1fr;
+    grid-template-columns: 46px 1fr;
     background-color: var(--cover-base);
     background-image:
-      linear-gradient(118deg, rgba(255, 250, 238, 0.1) 0%, transparent 45%, rgba(0, 0, 0, 0.22) 100%),
+      radial-gradient(ellipse at 50% 50%, transparent 48%, rgba(16, 9, 4, 0.48) 100%),
       linear-gradient(0deg, var(--cover-tint), var(--cover-tint)),
       var(--cover-tex);
     background-size: 100% 100%, 100% 100%, cover;
-    border-radius: 3px 8px 8px 3px;
-    border: 1px solid rgba(246, 232, 206, 0.16);
+    border: 1.5px solid #24170d;
     box-shadow:
-      0 26px 58px rgba(0, 0, 0, 0.54),
-      inset 1px 1px 1px rgba(255, 250, 238, 0.22);
+      0 20px 44px rgba(12, 7, 3, 0.56),
+      inset 0 0 24px rgba(14, 8, 3, 0.55);
     transform-origin: left center;
     transform: translate3d(0, 0, 0) rotateY(0deg);
-    transition: transform 0.5s var(--ease);
+    transition: transform 0.48s var(--ease);
     backface-visibility: hidden;
     will-change: transform;
   }
 
-  .wahon-cover.opening {
-    transform: translate3d(0, 0, 0) rotateY(-150deg);
+  .burnt-front-cover.opening {
+    transform: translate3d(0, 0, 0) rotateY(-152deg);
   }
 
-  .delicate-yotsume {
+  /* Discreet ink-mark controls embedded on cover's upper-right cloth corner */
+  .cover-ink-marks {
+    position: absolute;
+    top: 6px;
+    right: 8px;
+    display: flex;
+    gap: 4px;
+    z-index: 10;
+  }
+
+  .ink-mark {
+    width: 20px;
+    height: 20px;
+    border: 1px solid rgba(232, 216, 184, 0.24);
+    background: rgba(18, 12, 8, 0.48);
+    color: #e6d8bc;
+    font-size: 0.72rem;
+    line-height: 1;
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+  }
+
+  .ink-mark.drag { cursor: grab; }
+  .ink-mark:hover { background: rgba(155, 41, 30, 0.85); color: #fff6e8; }
+
+  .raw-hemp-binding {
     width: 100%;
     height: 100%;
     display: block;
-    background: linear-gradient(90deg, rgba(0, 0, 0, 0.2), transparent 74%, rgba(0, 0, 0, 0.08));
+    background: linear-gradient(90deg, rgba(12, 6, 3, 0.45), transparent 72%, rgba(12, 6, 3, 0.22));
   }
 
-  .cover-face {
-    padding: 20px 22px 16px 14px;
+  .cover-body {
+    padding: 32px 20px 14px 12px;
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 13px;
     min-width: 0;
   }
 
-  .cover-header-band {
+  .cover-top-band {
     display: flex;
     justify-content: space-between;
     align-items: flex-start;
     gap: 12px;
   }
 
-  .daisen-strip {
+  /* Rough Pasted Burnt-Washi Daisen Title Slip in Yuji Syuku Dry-Brush Calligraphy */
+  .rough-daisen {
     appearance: none;
     flex: 1;
     text-align: left;
     padding: 4px;
-    background-color: #f4ecdc;
-    background-image: url('/assets/materials/edo_washi_page.jpg');
+    background-color: #dfcfa9;
+    background-image: url('/assets/materials/burnt_washi_page.jpg');
     background-size: cover;
-    border: 1px solid rgba(56, 44, 32, 0.44);
-    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.34);
+    border: 1.4px solid #352315;
+    box-shadow:
+      0 6px 14px rgba(10, 5, 2, 0.42),
+      inset 0 0 12px rgba(58, 36, 16, 0.28);
     cursor: pointer;
-    transition: transform 0.18s var(--ease);
+    transform: rotate(-0.4deg);
+    transition: transform 0.16s var(--ease);
   }
 
-  .daisen-strip:hover {
-    transform: translate3d(0, -2px, 0);
+  .rough-daisen:hover {
+    transform: rotate(0deg) translate3d(0, -1px, 0);
   }
 
-  .daisen-inner {
+  .daisen-box {
     display: block;
-    padding: 10px 13px;
-    border: 1.5px solid #241d17;
-    outline: 1px solid rgba(181, 58, 45, 0.38);
+    padding: 9px 12px;
+    border: 1.8px solid #1d140d;
+    outline: 1px solid rgba(155, 41, 30, 0.48);
     outline-offset: -4px;
-    color: #211a15;
+    color: #1a120c;
   }
 
   .daisen-kicker {
     display: block;
     font-family: var(--font-mono);
-    font-size: 0.58rem;
-    letter-spacing: 0.22em;
-    color: #b53a2d;
+    font-size: 0.56rem;
+    letter-spacing: 0.2em;
+    color: #9b291e;
     margin-bottom: 2px;
   }
 
   h1 {
     margin: 0;
-    font-family: var(--font-display);
-    font-size: 1.42rem;
-    line-height: 1.18;
-    font-weight: 600;
+    font-family: var(--font-brush);
+    font-size: 1.52rem;
+    line-height: 1.15;
+    font-weight: 400;
   }
 
-  .daisen-inner p {
+  .daisen-box p {
     margin: 3px 0 0;
-    font-family: var(--font-brand);
-    font-size: 0.96rem;
-    color: #5e5042;
-    font-style: italic;
+    font-family: var(--font-serif);
+    font-size: 0.78rem;
+    color: #4d3926;
   }
 
-  .cover-corner-stamp {
+  .cover-chop-col {
     display: flex;
     flex-direction: column;
     align-items: flex-end;
     gap: 6px;
   }
 
-  .folio-tag {
+  .folio-ink {
     font-family: var(--font-mono);
-    font-size: 0.62rem;
-    letter-spacing: 0.06em;
-    color: rgba(248, 242, 230, 0.9);
+    font-size: 0.6rem;
+    color: rgba(235, 222, 198, 0.86);
   }
 
-  .light-cover .folio-tag,
-  .light-cover .cover-open-whisper,
-  .light-cover .cover-ghost-link {
-    color: #3d3126;
+  .light-cover .folio-ink,
+  .light-cover .cover-hint {
+    color: #2b1e13;
   }
 
+  /* Pasted Burnt-Washi Ezōshi Heavy High-Render ASCII Plate */
   .ezoshi-washi-plate {
     appearance: none;
     position: relative;
     flex: 1;
     width: 100%;
-    min-height: 290px;
+    min-height: 295px;
     padding: 7px;
-    background-color: #f5ede0;
-    background-image: url('/assets/materials/edo_washi_page.jpg');
+    background-color: #dfd0ae;
+    background-image: url('/assets/materials/burnt_washi_page.jpg');
     background-size: cover;
-    border: 1px solid rgba(58, 46, 34, 0.42);
-    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.34);
+    border: 1.5px solid #352315;
+    box-shadow:
+      0 8px 18px rgba(10, 5, 2, 0.44),
+      inset 0 0 18px rgba(46, 28, 12, 0.34);
     cursor: pointer;
     display: flex;
-    transition: transform 0.18s var(--ease);
   }
 
-  .ezoshi-washi-plate:hover {
-    transform: translate3d(0, -2px, 0);
-  }
-
-  .ezoshi-kyokaku-frame {
+  .woodblock-frame {
     position: relative;
     flex: 1;
-    border: 1.8px solid #241c16;
-    outline: 1px solid rgba(36, 28, 22, 0.36);
+    border: 2px solid #1c130c;
+    outline: 1px solid rgba(28, 19, 12, 0.4);
     outline-offset: -4px;
-    padding: 4px;
+    padding: 3px;
     overflow: hidden;
   }
 
-  .ezoshi-tanzaku {
+  .plate-chop {
     position: absolute;
-    right: 7px;
-    bottom: 6px;
-    font-family: var(--font-serif);
-    font-size: 0.66rem;
-    letter-spacing: 0.04em;
-    color: #4d3e31;
-    background: rgba(245, 237, 224, 0.94);
-    padding: 2px 8px;
-    border: 1px solid rgba(64, 50, 36, 0.3);
+    right: 6px;
+    bottom: 5px;
+    font-family: var(--font-brush);
+    font-size: 0.68rem;
+    color: #2c1f14;
+    background: rgba(226, 209, 174, 0.94);
+    padding: 1px 7px;
+    border: 1px solid rgba(44, 30, 18, 0.5);
   }
 
-  .cover-foot-row {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-  }
-
-  .cover-ghost-link {
-    background: rgba(255, 250, 240, 0.12);
-    border: 1px solid rgba(255, 248, 232, 0.22);
-    color: rgba(248, 242, 230, 0.92);
-    font-family: var(--font-serif);
-    font-size: 0.72rem;
-    padding: 4px 10px;
-    border-radius: 7px;
-    cursor: pointer;
-    transition: border-color 0.16s ease, background 0.16s ease;
-  }
-
-  .cover-ghost-link:hover {
-    border-color: var(--accent-2);
-    background: rgba(255, 250, 240, 0.2);
-  }
-
-  .cover-open-whisper {
-    font-family: var(--font-brand);
-    font-size: 0.88rem;
-    font-style: italic;
-    color: rgba(245, 238, 224, 0.78);
+  .cover-hint {
+    text-align: center;
+    font-family: var(--font-brush);
+    font-size: 0.74rem;
+    letter-spacing: 0.06em;
+    color: rgba(232, 218, 192, 0.72);
   }
 
   .kohaze-clasp {
@@ -442,7 +512,7 @@
     top: 50%;
     transform: translateY(-50%);
     width: 36px;
-    height: 104px;
+    height: 102px;
     background: transparent;
     border: none;
     padding: 0;
@@ -453,42 +523,42 @@
     z-index: 8;
   }
 
-  .crimson-cord {
+  .cord-loop {
     position: absolute;
     left: 2px;
     width: 18px;
     height: 16px;
-    border: 3px solid #b53a2d;
+    border: 3px solid #8a241a;
     border-left: none;
-    border-radius: 0 9px 9px 0;
+    border-radius: 0 8px 8px 0;
   }
 
-  .ivory-toggle {
+  .bone-toggle {
     position: relative;
     margin-left: 11px;
     width: 14px;
-    height: 80px;
-    border-radius: 7px;
-    background: linear-gradient(90deg, #fcf6e8 0%, #e4d4b3 56%, #b49d74 100%);
-    border: 1px solid #756141;
-    box-shadow: 3px 6px 14px rgba(0, 0, 0, 0.45);
+    height: 78px;
+    border-radius: 4px;
+    background: linear-gradient(90deg, #ede1c6 0%, #cdb88e 56%, #8e7650 100%);
+    border: 1.4px solid #4c3922;
+    box-shadow: 3px 5px 10px rgba(12, 7, 3, 0.5);
     display: grid;
     place-items: center;
-    transition: transform 0.18s var(--ease);
+    transition: transform 0.16s var(--ease);
     will-change: transform;
   }
 
-  .kohaze-clasp:hover .ivory-toggle {
+  .kohaze-clasp:hover .bone-toggle {
     transform: translate3d(3px, 0, 0) rotate(3deg);
   }
 
-  .kohaze-clasp.unclasping .ivory-toggle {
+  .kohaze-clasp.unclasping .bone-toggle {
     transform: translate3d(14px, -8px, 0) rotate(18deg);
   }
 
-  .toggle-band {
+  .bone-wrap {
     width: 100%;
     height: 10px;
-    background: linear-gradient(90deg, #8e241c, #c43f33, #741c16);
+    background: linear-gradient(90deg, #6e1a12, #a22c21, #5a140e);
   }
 </style>

@@ -3,12 +3,12 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import App from './App.svelte';
 import { resetMockState } from './lib/bridge';
 
-describe('SUTRA × Shiori Sanctuary — Book, Medallion Stamps & Library', () => {
+describe('SUTRA Rough Burnt-Edge Edo Book-Only UI — Cover, In-Book Stamps, Etch & Fanned Library', () => {
   beforeEach(() => {
     resetMockState();
   });
 
-  it('boots onto the mottled Aizome Wahon cover, unfolds into Fukurotoji Washi, and stamps Fine-Art Edo medallions', async () => {
+  it('boots onto the charred Aizome cover, opens into burnt Fukurotoji, stamps Braille-ASCII woodblocks, and pins a torn slip', async () => {
     render(App);
 
     expect(await screen.findByRole('heading', { name: 'Daily Chronicle' })).toBeTruthy();
@@ -26,35 +26,36 @@ describe('SUTRA × Shiori Sanctuary — Book, Medallion Stamps & Library', () =>
 
     expect(screen.getByDisplayValue('Plum Blossoms at Dusk')).toBeTruthy();
 
-    // Open the translucent Shoji Suzuribako drawer & stamp Warm Joy (Crimson Plum) medallion
-    await fireEvent.click(screen.getByRole('button', { name: /Stamps & Feelings/i }));
-    expect(await screen.findByText(/Tap any medallion to dip/i)).toBeTruthy();
-    await fireEvent.click(screen.getByRole('button', { name: /Warm Joy \(Crimson Plum\)/i }));
+    // Flip to the in-book 朱 Stamps leaf & stamp Warm Joy (Winter Plum) Braille-ASCII woodblock
+    await fireEvent.click(screen.getByRole('button', { name: /朱\s*Stamps/i }));
+    expect(await screen.findByText(/Cinnabar Stamp Paste/i)).toBeTruthy();
+    await fireEvent.click(screen.getByRole('button', { name: /Warm Joy \(Winter Plum\)/i }));
 
-    // Open Photo / Tanzaku / Brush tab and pin a Tanzaku note slip
-    await fireEvent.click(screen.getByRole('button', { name: /Photo · Tanzaku · Brush · Voice/i }));
-    await fireEvent.click(screen.getByRole('button', { name: /Tanzaku Note Slip/i }));
+    // Flip to the in-book 貼 Etch leaf, switch to Torn Slip, and pin a margin note
+    await fireEvent.click(screen.getByRole('button', { name: /貼\s*Etch/i }));
+    await fireEvent.click(screen.getByRole('button', { name: /Torn Slip/i }));
     await fireEvent.input(
       screen.getByPlaceholderText('Write a margin thought, quote, or reminder...'),
       { target: { value: 'Watch the plum trees at sunrise.' } },
     );
-    await fireEvent.click(screen.getByRole('button', { name: /Pin Tanzaku Slip to Page/i }));
+    await fireEvent.click(screen.getByRole('button', { name: /Pin Torn Slip to Page/i }));
     expect(await screen.findByText('Watch the plum trees at sunrise.')).toBeTruthy();
 
-    // Switch ASCII render modes cleanly
+    // Switch ASCII render modes cleanly inside the folio
     await fireEvent.click(screen.getByRole('button', { name: /漢字 Wash/i }));
     expect(screen.getByRole('button', { name: /漢字 Wash/i }).className).toContain('active');
   });
 
-  it('navigates the Shoji Library, binds a new volume, flips spreads, searches, and switches Sanctuary Worlds', async () => {
+  it('opens the fanned burnt book stack, binds a new volume, flips spreads, searches, and switches paper palettes', async () => {
     render(App);
     await screen.findByRole('heading', { name: 'Daily Chronicle' });
 
-    await fireEvent.click(screen.getByRole('button', { name: /二\s*Library/i }));
+    // Open the fanned stack via the torn top bookmark slip
+    await fireEvent.click(screen.getByRole('button', { name: 'Library Shelf' }));
     expect(await screen.findByRole('heading', { name: 'SUTRA Library' })).toBeTruthy();
     expect(screen.getByText('Andon Evening Scroll')).toBeTruthy();
 
-    // Bind a brand-new book onto the Shodana
+    // Bind a brand-new weathered volume onto the fanned stack
     await fireEvent.click(screen.getByRole('button', { name: /Bind New Volume/i }));
     await fireEvent.input(screen.getByPlaceholderText('e.g. Autumn Reflections'), {
       target: { value: 'Kyoto Tea Diary' },
@@ -62,8 +63,8 @@ describe('SUTRA × Shiori Sanctuary — Book, Medallion Stamps & Library', () =>
     await fireEvent.click(screen.getByRole('button', { name: /Bind Volume onto Shelf/i }));
     expect(await screen.findByRole('heading', { name: 'Kyoto Tea Diary' })).toBeTruthy();
 
-    // Open Daily Chronicle spread directly from Library
-    await fireEvent.click(screen.getByRole('button', { name: /二\s*Library/i }));
+    // Open Daily Chronicle spread directly from the fanned stack
+    await fireEvent.click(screen.getByRole('button', { name: 'Library Shelf' }));
     const openButtons = await screen.findAllByRole('button', { name: /Open →/i });
     await fireEvent.click(openButtons[0]);
 
@@ -78,16 +79,16 @@ describe('SUTRA × Shiori Sanctuary — Book, Medallion Stamps & Library', () =>
       { timeout: 1400 },
     );
 
-    // Search via top Shoji Search tab
-    await fireEvent.click(screen.getByRole('button', { name: /四\s*Search/i }));
+    // Search via the in-book 探 Search slip
+    await fireEvent.click(screen.getByRole('button', { name: /探\s*Search/i }));
     const searchInput = await screen.findByLabelText('Search journal entries');
     await fireEvent.input(searchInput, { target: { value: 'hojicha' } });
     await fireEvent.submit(searchInput.closest('form')!);
     expect(await screen.findByText('1 Match')).toBeTruthy();
 
-    // Switch Sanctuary World to Andon Evening (Sakura Dusk)
-    await fireEvent.click(screen.getByRole('button', { name: /三\s*Worlds/i }));
-    await fireEvent.click(screen.getByRole('button', { name: /Andon Evening/i }));
-    expect(screen.getByRole('button', { name: /Andon Evening/i }).className).toContain('selected');
+    // Switch smoked paper palette to Andon Oil-Lamp on the in-book 墨 Ink leaf
+    await fireEvent.click(screen.getByRole('button', { name: /墨\s*Ink/i }));
+    await fireEvent.click(screen.getByRole('button', { name: /Andon Oil-Lamp/i }));
+    expect(screen.getByRole('button', { name: /Andon Oil-Lamp/i }).className).toContain('selected');
   });
 });

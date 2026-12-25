@@ -7,16 +7,16 @@ import {
   themeCssVars,
 } from './themes';
 
-describe('Edo antique book themes, cloth fabrics, and Sumi-e catalog', () => {
-  it('defines four antique daylight/candlelit paper palettes with zero developer dark mode', () => {
+describe('Rough burnt-edge Edo paper palettes, charred cloth covers, and Sumi-e catalog', () => {
+  it('defines four aged smoke-singed paper palettes with zero developer dark mode', () => {
     expect(Object.keys(BOOK_THEMES)).toHaveLength(4);
     expect(Object.keys(COVER_FABRICS)).toHaveLength(5);
     expect(Object.keys(SCENE_CATALOG)).toHaveLength(6);
     for (const theme of Object.values(BOOK_THEMES)) {
       expect(theme.isDark).toBe(false);
     }
-    expect(BOOK_THEMES.washi_ink.name).toBe('Kōzo Morning');
-    expect(BOOK_THEMES.midnight_obsidian.name).toBe('Andon Evening');
+    expect(BOOK_THEMES.washi_ink.name).toBe('Singed Kōzo');
+    expect(BOOK_THEMES.midnight_obsidian.name).toBe('Andon Oil-Lamp');
   });
 
   it('resolves semantic InkLayer colors cleanly', () => {
@@ -29,12 +29,11 @@ describe('Edo antique book themes, cloth fabrics, and Sumi-e catalog', () => {
     );
   });
 
-  it('generates CSS custom properties string containing paper and ink tokens', () => {
+  it('generates CSS custom properties string containing burnt paper, ink, and page-stack tokens', () => {
     const vars = themeCssVars(BOOK_THEMES.washi_ink);
     expect(vars).toContain('--paper-base:');
     expect(vars).toContain('--ink-primary:');
     expect(vars).toContain('--vermilion:');
-    expect(vars).toContain('--sanctuary-bg:');
-    expect(vars).toContain('--accent:');
+    expect(vars).toContain('--page-stack:');
   });
 });

@@ -53,7 +53,7 @@ async function assertWebGlAsciiRendered(page, selector) {
     const pixels = new Uint8Array(w * h * 4);
     gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
 
-    // Opaque alpha:false shader blends sumi ink onto warm paperBase; check real ink contrast vs paper!
+    // Opaque alpha:false shader blends heavy pine-soot ink onto singed Washi paperBase; check real contrast!
     const bgR = pixels[0];
     const bgG = pixels[1];
     const bgB = pixels[2];
@@ -110,68 +110,70 @@ async function main() {
 
     await page.goto(url, { waitUntil: 'networkidle' });
 
-    // 1. Shiori-Style Bamboo Sanctuary + Floating Mottled Aizome Wahon Cover
+    // 1. Floating Rough Burnt-Edge Charred Aizome Wahon Cover + Heavy ASCII Plate (ZERO box/bars)
     await page.waitForSelector('h1:has-text("Daily Chronicle")');
     await page.waitForTimeout(650);
     await assertWebGlAsciiRendered(page, '.ezoshi-washi-plate canvas');
-    await page.screenshot({ path: path.join(OUT_DIR, '01-sanctuary-cover-bamboo.png') });
-    console.log('✓ Captured 01-sanctuary-cover-bamboo.png');
+    await page.screenshot({ path: path.join(OUT_DIR, '01-burnt-wahon-cover.png') });
+    console.log('✓ Captured 01-burnt-wahon-cover.png');
 
-    // 2. Unclasp & Open -> Sunlit Fukurotoji Spread + Fine-Art Edo Medallions on Washi!
+    // 2. Unclasp & Open -> Burnt Fukurotoji Spread + Etched Heavy Braille-ASCII Stamps on Right Page
     await page.click('button[aria-label="Unclasp & Open"]');
     await page.waitForSelector('[aria-label="Left Page: The Day"]', { timeout: 3000 });
     await page.waitForTimeout(650);
     await assertWebGlAsciiRendered(page, '.sumi-art-box canvas');
-    await page.screenshot({ path: path.join(OUT_DIR, '02-open-fukurotoji-medallions.png') });
-    console.log('✓ Captured 02-open-fukurotoji-medallions.png');
+    await page.screenshot({ path: path.join(OUT_DIR, '02-open-burnt-folio.png') });
+    console.log('✓ Captured 02-open-burnt-folio.png');
 
-    // 3. Open Shoji Suzuribako Drawer -> Round Shuniku Dish + 8 Fine-Art Edo Medallion Cards!
-    await page.click('button.rail-pill:has-text("Stamps & Feelings")');
-    await page.waitForSelector('.shoji-suzuribako');
-    await page.click('button[aria-label="Warm Joy (Crimson Plum)"]');
+    // 3. In-Book 朱 Stamps Leaf -> Shuniku Paste Well + 8 Heavy Braille-ASCII Woodblock Stamps
+    await page.click('button.edge-slip:has-text("Stamps")');
+    await page.waitForSelector('[aria-label="Heavy Braille-ASCII Woodblock Stamp Rack"]');
+    await page.click('button[aria-label="Warm Joy (Winter Plum)"]');
     await page.waitForTimeout(300);
-    await page.screenshot({ path: path.join(OUT_DIR, '03-shoji-suzuribako-medallions.png') });
-    console.log('✓ Captured 03-shoji-suzuribako-medallions.png');
+    await page.screenshot({ path: path.join(OUT_DIR, '03-inbook-shuniku-stamps.png') });
+    console.log('✓ Captured 03-inbook-shuniku-stamps.png');
 
-    // 4. Close Suzuribako to see all 4 Fine-Art Edo Medallions stamped cleanly onto Washi!
-    await page.click('button.lid-close');
+    // 4. In-Book 貼 Etch Leaf -> Photo→ASCII Studio + Secret Flap / Time Capsule / Burn Rituals
+    await page.click('button.edge-slip:has-text("Etch")');
+    await page.waitForSelector('[aria-label="Secret Flap, Time Capsule & Burn Ritual"]');
     await page.waitForTimeout(250);
-    await page.screenshot({ path: path.join(OUT_DIR, '04-washi-stamped-medallions.png') });
-    console.log('✓ Captured 04-washi-stamped-medallions.png');
+    await page.screenshot({ path: path.join(OUT_DIR, '04-inbook-etch-rituals.png') });
+    console.log('✓ Captured 04-inbook-etch-rituals.png');
 
-    // 5. Worlds & Living Ink Gallery -> Great Wave in Directional ASCII
-    await page.click('button.nav-tab:has-text("Worlds")');
+    // 5. In-Book 墨 Ink Leaf -> Great Wave & Fuji in Directional ASCII Mode
+    await page.click('button.edge-slip:has-text("Ink")');
+    await page.waitForSelector('[aria-label="Heavy ASCII Masterwork Gallery"]');
     await page.click('button.scene-btn:has-text("Great Wave")');
-    await page.click('button.ink-mode-btn:has-text("ASCII")');
+    await page.click('button.ascii-chop:has-text("ASCII")');
     await page.waitForTimeout(550);
     await assertWebGlAsciiRendered(page, '.sumi-art-box.gallery canvas');
-    await page.screenshot({ path: path.join(OUT_DIR, '05-worlds-great-wave-ascii.png') });
-    console.log('✓ Captured 05-worlds-great-wave-ascii.png');
+    await page.screenshot({ path: path.join(OUT_DIR, '05-ink-gallery-great-wave.png') });
+    console.log('✓ Captured 05-ink-gallery-great-wave.png');
 
-    // 6. Switch World to Sakura Dusk (Andon Evening) -> Sakura Pixel Wraps + Crane & Pine + Secret Flap
-    await page.click('button.palette-opt:has-text("Andon Evening")');
-    await page.click('button.ink-mode-btn:has-text("Braille 8×")');
-    await page.click('button.nav-tab:has-text("Journal")');
+    // 6. Switch to Andon Oil-Lamp Smoked Parchment -> Previous Folio (Crane & Pine) + Unfolded Secret Flap
+    await page.click('button.palette-opt:has-text("Andon Oil-Lamp")');
+    await page.click('button.ascii-chop:has-text("Braille 8×")');
+    await page.click('button.edge-slip:has-text("Folio")');
     await page.click('button[aria-label="Flip to previous spread"]');
     await page.waitForTimeout(700);
     await page.click('button.flap-toggle');
     await page.waitForTimeout(350);
     await assertWebGlAsciiRendered(page, '.sumi-art-box canvas');
-    await page.screenshot({ path: path.join(OUT_DIR, '06-sakura-dusk-andon-spread.png') });
-    console.log('✓ Captured 06-sakura-dusk-andon-spread.png');
+    await page.screenshot({ path: path.join(OUT_DIR, '06-andon-lamp-previous-flap.png') });
+    console.log('✓ Captured 06-andon-lamp-previous-flap.png');
 
-    // 7. Shiori-Grade Architectural Edo Shodana Library
-    await page.click('button.nav-tab:has-text("Library")');
+    // 7. Fanned Stack of Weathered Burnt Edo Books (ZERO surrounding box!)
+    await page.click('button.edge-slip:has-text("Books")');
     await page.waitForSelector('h1:has-text("SUTRA Library")');
     await page.waitForTimeout(450);
-    await page.screenshot({ path: path.join(OUT_DIR, '07-shoji-shodana-library.png') });
-    console.log('✓ Captured 07-shoji-shodana-library.png');
+    await page.screenshot({ path: path.join(OUT_DIR, '07-fanned-burnt-books.png') });
+    console.log('✓ Captured 07-fanned-burnt-books.png');
 
     if (errors.length > 0) {
       throw new Error(`Console/page errors detected:\n${errors.join('\n')}`);
     }
 
-    console.log('ALL SUTRA × SHIORI PLAYWRIGHT WEBGL2 E2E & VISUAL ASSERTIONS PASSED.');
+    console.log('ALL SUTRA BURNT-EDGE EDO BOOK-ONLY PLAYWRIGHT WEBGL2 E2E & VISUAL ASSERTIONS PASSED.');
   } finally {
     if (browser) await browser.close();
     previewProc.kill();
