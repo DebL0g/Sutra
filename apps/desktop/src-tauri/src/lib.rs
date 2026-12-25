@@ -3,13 +3,17 @@
 //! and frameless floating book window controls to the Svelte 5 / `WebGL2` renderer.
 #![allow(clippy::needless_pass_by_value)]
 
+mod sync_client;
+
 use chrono::{Duration, NaiveDate, Utc};
+use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
 use sutra_core::{
     ascii_photo::{render_encoded_image, AsciiPhotoOptions, AsciiPhotoRender},
     ascii_scene::{render_burn_frame, render_scene_frame, AsciiSceneFrame},
     core_status,
+    crypto::VaultSession,
     model::{
         analyze_emotion_blend, Attachment, AttachmentKind, Book, BookTheme, CoverFabric,
         EmotionBlendSummary, EmotionKind, EmotionWeight, HankoStamp, SpreadEntry, SpreadSide,
@@ -19,11 +23,19 @@ use sutra_core::{
     CoreStatus,
 };
 use sutra_protocol::{BookId, EntryId};
+use sync_client::{
+    authenticate_with_server, build_status, execute_sync_round, fetch_remote_vault_header,
+    init_local_vault, save_sync_credentials, upload_remote_vault_header, SyncConnectRequest,
+    SyncConnectResponse, SyncRunResult, VaultSetupResponse, VaultSyncStatus, META_ACCESS_TOKEN,
+    META_ACCOUNT_HANDLE, META_LAST_SYNC_AT, META_SERVER_URL,
+};
 use tauri::{Manager, State};
 use uuid::Uuid;
 
 struct AppState {
     store: Mutex<JournalStore>,
+    vault: Mutex<Option<VaultSession>>,
+    http: Client,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -433,6 +445,177 @@ fn start_drag_window(window: tauri::WebviewWindow) {
 }
 
 #[tauri::command]
+fn get_vault_and_sync_status(state: State<'_, AppState>) -> Result<VaultSyncStatus, String> {
+    let store = lock_store(&state)?;
+    let unlocked = state
+        .vault
+        .lock()
+        .map_err(|_| "vault lock poisoned".to_string())?
+        .is_some();
+    build_status(&store, unlocked)
+}
+
+#[tauri::command]
+fn setup_vault_passphrase(
+    state: State<'_, AppState>,
+    passphrase: String,
+) -> Result<VaultSetupResponse, String> {
+    let mut store = lock_store(&state)?;
+    let (_header, recovery_key, session) = init_local_vault(&mut store, &passphrase)?;
+    {
+        let mut vault_guard = state
+            .vault
+            .lock()
+            .map_err(|_| "vault lock poisoned".to_string())?;
+        *vault_guard = Some(session);
+    }
+    let status = build_status(&store, true)?;
+    Ok(VaultSetupResponse {
+        recovery_key,
+        status,
+    })
+}
+
+#[tauri::command]
+fn unlock_vault(
+    state: State<'_, AppState>,
+    secret: String,
+    use_recovery_key: bool,
+) -> Result<VaultSyncStatus, String> {
+    let store = lock_store(&state)?;
+    let Some(header) = store.load_vault_header().map_err(|e| e.to_string())? else {
+        return Err("no vault passphrase is configured on this device".to_string());
+    };
+    let session = if use_recovery_key {
+        header
+            .unlock_with_recovery_key(&secret)
+            .map_err(|e| e.to_string())?
+    } else {
+        header
+            .unlock_with_passphrase(&secret)
+            .map_err(|e| e.to_string())?
+    };
+    {
+        let mut vault_guard = state
+            .vault
+            .lock()
+            .map_err(|_| "vault lock poisoned".to_string())?;
+        *vault_guard = Some(session);
+    }
+    build_status(&store, true)
+}
+
+#[tauri::command]
+fn lock_vault(state: State<'_, AppState>) -> Result<VaultSyncStatus, String> {
+    {
+        let mut vault_guard = state
+            .vault
+            .lock()
+            .map_err(|_| "vault lock poisoned".to_string())?;
+        *vault_guard = None;
+    }
+    let store = lock_store(&state)?;
+    build_status(&store, false)
+}
+
+#[tauri::command]
+async fn connect_sync_account(
+    state: State<'_, AppState>,
+    req: SyncConnectRequest,
+) -> Result<SyncConnectResponse, String> {
+    if req.vault_passphrase.chars().count() < 8 {
+        return Err("vault passphrase must be at least 8 characters long".to_string());
+    }
+
+    let (base_url, auth_session) = authenticate_with_server(&state.http, &req).await?;
+    let remote_header =
+        fetch_remote_vault_header(&state.http, &base_url, &auth_session.access_token).await?;
+
+    let mut newly_generated_recovery: Option<String> = None;
+
+    if let Some(header) = remote_header {
+        // Server already has a zero-knowledge VaultHeader — unlock it with the user's passphrase!
+        let session = header
+            .unlock_with_passphrase(&req.vault_passphrase)
+            .map_err(|_| {
+                "vault passphrase did not unlock the synced account's encrypted vault".to_string()
+            })?;
+        {
+            let mut store = lock_store(&state)?;
+            store
+                .save_vault_header(&header)
+                .map_err(|e| e.to_string())?;
+            save_sync_credentials(&mut store, &base_url, &auth_session)?;
+            let _ = store.set_meta("sync_cursor_seq", "0");
+        }
+        let mut vault_guard = state
+            .vault
+            .lock()
+            .map_err(|_| "vault lock poisoned".to_string())?;
+        *vault_guard = Some(session);
+    } else {
+        // First device linking this account — create or reuse local VaultHeader & upload opaque blob
+        let (header, session) = {
+            let mut store = lock_store(&state)?;
+            if let Some(existing_header) = store.load_vault_header().map_err(|e| e.to_string())? {
+                let s = existing_header
+                    .unlock_with_passphrase(&req.vault_passphrase)
+                    .map_err(|e| e.to_string())?;
+                (existing_header, s)
+            } else {
+                let (h, rec, s) = init_local_vault(&mut store, &req.vault_passphrase)?;
+                newly_generated_recovery = Some(rec);
+                (h, s)
+            }
+        };
+
+        upload_remote_vault_header(&state.http, &base_url, &auth_session.access_token, &header)
+            .await?;
+
+        {
+            let mut store = lock_store(&state)?;
+            save_sync_credentials(&mut store, &base_url, &auth_session)?;
+            let _ = store.set_meta("sync_cursor_seq", "0");
+            let _ = store.enqueue_full_snapshot_for_sync();
+        }
+        let mut vault_guard = state
+            .vault
+            .lock()
+            .map_err(|_| "vault lock poisoned".to_string())?;
+        *vault_guard = Some(session);
+    }
+
+    let sync_res = execute_sync_round(&state.http, &state.store, &state.vault).await?;
+    Ok(SyncConnectResponse {
+        status: sync_res.status,
+        recovery_key: newly_generated_recovery,
+        pushed: sync_res.pushed,
+        applied: sync_res.applied,
+    })
+}
+
+#[tauri::command]
+async fn sync_now(state: State<'_, AppState>) -> Result<SyncRunResult, String> {
+    execute_sync_round(&state.http, &state.store, &state.vault).await
+}
+
+#[tauri::command]
+fn disconnect_sync(state: State<'_, AppState>) -> Result<VaultSyncStatus, String> {
+    let mut store = lock_store(&state)?;
+    let _ = store.delete_meta(META_SERVER_URL);
+    let _ = store.delete_meta(META_ACCOUNT_HANDLE);
+    let _ = store.delete_meta(META_ACCESS_TOKEN);
+    let _ = store.delete_meta(META_LAST_SYNC_AT);
+    let _ = store.delete_meta("sync_cursor_seq");
+    let unlocked = state
+        .vault
+        .lock()
+        .map_err(|_| "vault lock poisoned".to_string())?
+        .is_some();
+    build_status(&store, unlocked)
+}
+
+#[tauri::command]
 fn toggle_maximize_window(window: tauri::WebviewWindow) -> bool {
     if window.is_maximized().unwrap_or(false) {
         let _ = window.unmaximize();
@@ -469,6 +652,11 @@ pub fn run() {
 
             app.manage(AppState {
                 store: Mutex::new(store),
+                vault: Mutex::new(None),
+                http: Client::builder()
+                    .timeout(std::time::Duration::from_secs(20))
+                    .build()
+                    .expect("build reqwest client"),
             });
 
             if let Some(win) = app.get_webview_window("main") {
@@ -496,7 +684,14 @@ pub fn run() {
             render_burn_ritual,
             set_book_window_mode,
             start_drag_window,
-            toggle_maximize_window
+            toggle_maximize_window,
+            get_vault_and_sync_status,
+            setup_vault_passphrase,
+            unlock_vault,
+            lock_vault,
+            connect_sync_account,
+            sync_now,
+            disconnect_sync
         ])
         .run(tauri::generate_context!())
         .expect("error while running SUTRA desktop application");

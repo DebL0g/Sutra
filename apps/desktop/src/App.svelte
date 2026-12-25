@@ -9,6 +9,8 @@
     SpreadBundle,
     SpreadEntry,
     SpreadSide,
+    SyncConnectRequest,
+    VaultSyncStatus,
   } from './lib/bridge';
   import * as bridge from './lib/bridge';
   import {
@@ -22,6 +24,7 @@
   import Semi3DCover from './components/Semi3DCover.svelte';
   import Semi3DOpenBook from './components/Semi3DOpenBook.svelte';
   import Semi3DShelf from './components/Semi3DShelf.svelte';
+  import VaultSyncModal from './components/VaultSyncModal.svelte';
 
   type StageMode = 'closed' | 'open' | 'shelf';
 
@@ -36,10 +39,27 @@
   let saving = $state(false);
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
 
+  let syncModalOpen = $state(false);
+  let syncBusy = $state(false);
+  let vaultSyncStatus = $state<VaultSyncStatus>({
+    vault_initialized: false,
+    vault_unlocked: false,
+    sync_connected: false,
+    server_url: null,
+    account_handle: null,
+    device_id: null,
+    pending_ops: 0,
+    cursor_seq: 0,
+    last_sync_at: null,
+  });
+
   // Normalized pointer coordinates (-1..1) for Octopath 2.5D parallax across all modes
   let mouseX = $state(0);
   let mouseY = $state(0);
 
+  const isVaultLocked = $derived(
+    vaultSyncStatus.vault_initialized && !vaultSyncStatus.vault_unlocked,
+  );
   const activeBook = $derived(books.find((b) => b.id === activeBookId) ?? books[0] ?? null);
   const currentBundle = $derived(bundles[currentIndex] ?? null);
   const currentEntry = $derived(currentBundle?.entry ?? null);
@@ -63,6 +83,19 @@
     mouseY = 0;
   }
 
+  async function refreshAllBooksAndSpreads(): Promise<void> {
+    const loadedBooks = await bridge.listBooks();
+    books = loadedBooks;
+    if (loadedBooks.length > 0) {
+      const targetId =
+        activeBookId && loadedBooks.some((b) => b.id === activeBookId)
+          ? activeBookId
+          : loadedBooks[0].id;
+      activeBookId = targetId;
+      await loadBookSpreads(targetId);
+    }
+  }
+
   async function loadBookSpreads(bookId: string): Promise<void> {
     let loaded = await bridge.listEntriesForBook(bookId);
     if (loaded.length === 0) {
@@ -77,12 +110,8 @@
   onMount(async () => {
     applyInkFont(getSavedInkFont());
     try {
-      const loadedBooks = await bridge.listBooks();
-      books = loadedBooks;
-      if (loadedBooks.length > 0) {
-        activeBookId = loadedBooks[0].id;
-        await loadBookSpreads(loadedBooks[0].id);
-      }
+      vaultSyncStatus = await bridge.getVaultAndSyncStatus();
+      await refreshAllBooksAndSpreads();
       await bridge.setBookWindowMode('closed');
     } catch (err) {
       errorBanner = err instanceof Error ? err.message : String(err);
@@ -92,6 +121,10 @@
   });
 
   async function switchStageMode(next: StageMode): Promise<void> {
+    if (isVaultLocked && next === 'open') {
+      syncModalOpen = true;
+      return;
+    }
     stageMode = next;
     await bridge.setBookWindowMode(next);
   }
@@ -142,6 +175,7 @@
       try {
         const saved = await bridge.saveSpreadEntry(plain);
         bundles = bundles.map((item) => (item.entry.id === saved.entry.id ? saved : item));
+        vaultSyncStatus = await bridge.getVaultAndSyncStatus();
       } catch (err) {
         errorBanner = err instanceof Error ? err.message : String(err);
       } finally {
@@ -211,6 +245,75 @@
   async function handleSearch(query: string): Promise<SearchHit[]> {
     return bridge.searchEntries(query, activeBook?.id);
   }
+
+  async function handleSetupVault(passphrase: string): Promise<string> {
+    syncBusy = true;
+    try {
+      const res = await bridge.setupVaultPassphrase(passphrase);
+      vaultSyncStatus = res.status;
+      return res.recovery_key;
+    } finally {
+      syncBusy = false;
+    }
+  }
+
+  async function handleUnlockVault(secret: string, useRecovery: boolean): Promise<void> {
+    syncBusy = true;
+    try {
+      vaultSyncStatus = await bridge.unlockVault(secret, useRecovery);
+      syncModalOpen = false;
+    } finally {
+      syncBusy = false;
+    }
+  }
+
+  async function handleLockVault(): Promise<void> {
+    syncBusy = true;
+    try {
+      vaultSyncStatus = await bridge.lockVault();
+      syncModalOpen = false;
+      await switchStageMode('closed');
+    } finally {
+      syncBusy = false;
+    }
+  }
+
+  async function handleConnectSync(req: SyncConnectRequest): Promise<string | null> {
+    syncBusy = true;
+    try {
+      const res = await bridge.connectSyncAccount(req);
+      vaultSyncStatus = res.status;
+      if (res.applied > 0) {
+        await refreshAllBooksAndSpreads();
+      }
+      return res.recovery_key;
+    } finally {
+      syncBusy = false;
+    }
+  }
+
+  async function handleSyncNow(): Promise<{ pushed: number; applied: number }> {
+    syncBusy = true;
+    try {
+      const res = await bridge.syncNow();
+      vaultSyncStatus = res.status;
+      if (res.applied > 0) {
+        await refreshAllBooksAndSpreads();
+      }
+      return { pushed: res.pushed, applied: res.applied };
+    } finally {
+      syncBusy = false;
+    }
+  }
+
+  async function handleDisconnectSync(): Promise<void> {
+    syncBusy = true;
+    try {
+      vaultSyncStatus = await bridge.disconnectSync();
+    } finally {
+      syncBusy = false;
+    }
+  }
 </script>
 
 <main
@@ -229,8 +332,10 @@
       {activeBookId}
       {mouseX}
       {mouseY}
+      syncConnected={vaultSyncStatus.sync_connected}
       onSelectBook={handleSelectBook}
       onCreateBook={handleCreateBook}
+      onOpenSync={() => (syncModalOpen = true)}
       onBack={() => void switchStageMode('closed')}
     />
   {:else if activeBook && stageMode === 'closed'}
@@ -240,8 +345,11 @@
       coverArtId={activeCoverArtId}
       {mouseX}
       {mouseY}
+      syncConnected={vaultSyncStatus.sync_connected}
+      vaultLocked={isVaultLocked}
       onOpen={() => void switchStageMode('open')}
       onOpenShelf={() => void switchStageMode('shelf')}
+      onOpenSync={() => (syncModalOpen = true)}
       onChangeCoverArt={handleChangeCoverArt}
     />
   {:else if activeBook && stageMode === 'open'}
@@ -251,6 +359,7 @@
       {currentIndex}
       coverArtId={activeCoverArtId}
       {saving}
+      syncConnected={vaultSyncStatus.sync_connected}
       {mouseX}
       {mouseY}
       onSelectIndex={(idx) => (currentIndex = idx)}
@@ -262,10 +371,24 @@
       onToggleBookmark={handleToggleBookmark}
       onBurnEntry={handleBurnEntry}
       onSearch={handleSearch}
+      onOpenSync={() => (syncModalOpen = true)}
       onCloseBook={() => void switchStageMode('closed')}
       onOpenShelf={() => void switchStageMode('shelf')}
     />
   {/if}
+
+  <VaultSyncModal
+    open={syncModalOpen}
+    status={vaultSyncStatus}
+    busy={syncBusy}
+    onClose={() => (syncModalOpen = false)}
+    onSetupVault={handleSetupVault}
+    onUnlockVault={handleUnlockVault}
+    onLockVault={handleLockVault}
+    onConnectSync={handleConnectSync}
+    onSyncNow={handleSyncNow}
+    onDisconnectSync={handleDisconnectSync}
+  />
 
   {#if errorBanner}
     <div class="error-toast" role="alert">

@@ -726,6 +726,196 @@ export async function minimizeWindow(): Promise<void> {
   await getCurrentWindow().minimize();
 }
 
+export interface VaultSyncStatus {
+  vault_initialized: boolean;
+  vault_unlocked: boolean;
+  sync_connected: boolean;
+  server_url: string | null;
+  account_handle: string | null;
+  device_id: string | null;
+  pending_ops: number;
+  cursor_seq: number;
+  last_sync_at: string | null;
+}
+
+export interface VaultSetupResponse {
+  recovery_key: string;
+  status: VaultSyncStatus;
+}
+
+export interface SyncConnectRequest {
+  server_url: string;
+  account_handle: string;
+  account_password: string;
+  vault_passphrase: string;
+  mode: 'register' | 'login';
+  device_name?: string;
+}
+
+export interface SyncConnectResponse {
+  status: VaultSyncStatus;
+  recovery_key: string | null;
+  pushed: number;
+  applied: number;
+}
+
+export interface SyncRunResult {
+  pushed: number;
+  pulled: number;
+  applied: number;
+  latest_seq: number;
+  status: VaultSyncStatus;
+}
+
+let mockVaultPassphrase: string | null = null;
+let mockRecoveryKey: string | null = null;
+let mockVaultStatus: VaultSyncStatus = {
+  vault_initialized: false,
+  vault_unlocked: false,
+  sync_connected: false,
+  server_url: null,
+  account_handle: null,
+  device_id: 'dev-preview-windows',
+  pending_ops: 0,
+  cursor_seq: 0,
+  last_sync_at: null,
+};
+
+export function resetMockVaultSync(): void {
+  mockVaultPassphrase = null;
+  mockRecoveryKey = null;
+  mockVaultStatus = {
+    vault_initialized: false,
+    vault_unlocked: false,
+    sync_connected: false,
+    server_url: null,
+    account_handle: null,
+    device_id: 'dev-preview-windows',
+    pending_ops: 0,
+    cursor_seq: 0,
+    last_sync_at: null,
+  };
+}
+
+export async function getVaultAndSyncStatus(): Promise<VaultSyncStatus> {
+  if (!isTauriRuntime()) {
+    return structuredClone(mockVaultStatus);
+  }
+  return invoke<VaultSyncStatus>('get_vault_and_sync_status');
+}
+
+export async function setupVaultPassphrase(passphrase: string): Promise<VaultSetupResponse> {
+  if (!isTauriRuntime()) {
+    if (passphrase.length < 8) {
+      throw new Error('vault passphrase must be at least 8 characters long');
+    }
+    mockVaultPassphrase = passphrase;
+    mockRecoveryKey = 'SUTRA-4A9F-82C1-E70B-3D54-91FA-20BE-6C47-D813-F2A0-7E19-B4C8-55D2-A19E-38F0-6B4C-9D21-77AC';
+    mockVaultStatus = {
+      ...mockVaultStatus,
+      vault_initialized: true,
+      vault_unlocked: true,
+    };
+    return {
+      recovery_key: mockRecoveryKey,
+      status: structuredClone(mockVaultStatus),
+    };
+  }
+  return invoke<VaultSetupResponse>('setup_vault_passphrase', { passphrase });
+}
+
+export async function unlockVault(
+  secret: string,
+  useRecoveryKey = false,
+): Promise<VaultSyncStatus> {
+  if (!isTauriRuntime()) {
+    const ok = useRecoveryKey
+      ? secret.trim().toUpperCase() === mockRecoveryKey
+      : secret === mockVaultPassphrase;
+    if (!ok) {
+      throw new Error(useRecoveryKey ? 'recovery key does not match this vault' : 'invalid vault passphrase');
+    }
+    mockVaultStatus = { ...mockVaultStatus, vault_unlocked: true };
+    return structuredClone(mockVaultStatus);
+  }
+  return invoke<VaultSyncStatus>('unlock_vault', { secret, useRecoveryKey });
+}
+
+export async function lockVault(): Promise<VaultSyncStatus> {
+  if (!isTauriRuntime()) {
+    mockVaultStatus = { ...mockVaultStatus, vault_unlocked: false };
+    return structuredClone(mockVaultStatus);
+  }
+  return invoke<VaultSyncStatus>('lock_vault');
+}
+
+export async function connectSyncAccount(req: SyncConnectRequest): Promise<SyncConnectResponse> {
+  if (!isTauriRuntime()) {
+    if (req.vault_passphrase.length < 8) {
+      throw new Error('vault passphrase must be at least 8 characters long');
+    }
+    let rec: string | null = null;
+    if (!mockVaultStatus.vault_initialized) {
+      const setup = await setupVaultPassphrase(req.vault_passphrase);
+      rec = setup.recovery_key;
+    }
+    mockVaultStatus = {
+      ...mockVaultStatus,
+      vault_initialized: true,
+      vault_unlocked: true,
+      sync_connected: true,
+      server_url: req.server_url.trim().replace(/\/+$/, ''),
+      account_handle: req.account_handle.trim().toLowerCase(),
+      pending_ops: 0,
+      cursor_seq: Math.max(1, mockVaultStatus.cursor_seq + 2),
+      last_sync_at: new Date().toISOString(),
+    };
+    return {
+      status: structuredClone(mockVaultStatus),
+      recovery_key: rec,
+      pushed: 2,
+      applied: 0,
+    };
+  }
+  return invoke<SyncConnectResponse>('connect_sync_account', { req });
+}
+
+export async function syncNow(): Promise<SyncRunResult> {
+  if (!isTauriRuntime()) {
+    if (!mockVaultStatus.sync_connected) {
+      throw new Error('sync server is not connected');
+    }
+    mockVaultStatus = {
+      ...mockVaultStatus,
+      pending_ops: 0,
+      last_sync_at: new Date().toISOString(),
+    };
+    return {
+      pushed: 0,
+      pulled: 0,
+      applied: 0,
+      latest_seq: mockVaultStatus.cursor_seq,
+      status: structuredClone(mockVaultStatus),
+    };
+  }
+  return invoke<SyncRunResult>('sync_now');
+}
+
+export async function disconnectSync(): Promise<VaultSyncStatus> {
+  if (!isTauriRuntime()) {
+    mockVaultStatus = {
+      ...mockVaultStatus,
+      sync_connected: false,
+      server_url: null,
+      account_handle: null,
+      last_sync_at: null,
+      cursor_seq: 0,
+    };
+    return structuredClone(mockVaultStatus);
+  }
+  return invoke<VaultSyncStatus>('disconnect_sync');
+}
+
 export async function closeWindow(): Promise<void> {
   if (!isTauriRuntime()) return;
   const { getCurrentWindow } = await import('@tauri-apps/api/window');

@@ -154,6 +154,13 @@ async function main() {
     await page.screenshot({ path: path.join(OUT_DIR, '07-hd2d-chigaidana-shelf-moonlit.png') });
     console.log('✓ Captured 07-hd2d-chigaidana-shelf-moonlit.png');
 
+    // 8. Open Encrypted Sync & Vault Lock Modal directly from the Moonlit Shelf
+    await page.click('button[aria-label="Open Sync and Vault Lock"]');
+    await page.waitForSelector('[aria-label="Encrypted Sync and Vault Lock"]');
+    await page.waitForTimeout(240);
+    await page.screenshot({ path: path.join(OUT_DIR, '08-hd2d-sync-vault-modal.png') });
+    console.log('✓ Captured 08-hd2d-sync-vault-modal.png');
+
     const toastCount = await page.locator('.error-toast').count();
     if (toastCount > 0) {
       const msg = await page.locator('.error-toast').first().textContent();

@@ -19,8 +19,10 @@ sutra-core.workspace = true
 sutra-protocol.workspace = true
 tauri = { version = "2", features = [] }
 serde.workspace = true
+serde_json.workspace = true
 chrono.workspace = true
 uuid.workspace = true
+reqwest.workspace = true
 
 [lints]
 workspace = true

@@ -1,11 +1,12 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it } from 'vitest';
 import App from './App.svelte';
-import { resetMockState } from './lib/bridge';
+import { resetMockState, resetMockVaultSync } from './lib/bridge';
 
 describe('SUTRA HD-2D — Okami x Eastward x Octopath Semi-3D Book, High-Render Edo ASCII & Diorama Shelf', () => {
   beforeEach(() => {
     resetMockState();
+    resetMockVaultSync();
     window.localStorage?.clear();
   });
 
@@ -100,5 +101,38 @@ describe('SUTRA HD-2D — Okami x Eastward x Octopath Semi-3D Book, High-Render 
     await fireEvent.click(screen.getByRole('button', { name: 'Paper and folio options' }));
     await fireEvent.click(screen.getByRole('button', { name: /Andon Oil-Lamp/i }));
     expect(screen.getByRole('button', { name: /Andon Oil-Lamp/i }).className).toContain('selected');
+  });
+
+  it('connects encrypted multi-device sync, displays backup recovery key, locks, and unlocks the vault', async () => {
+    render(App);
+    await screen.findByRole('heading', { name: 'Daily Chronicle' });
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Open Sync and Vault Lock' }));
+    expect(await screen.findByRole('dialog', { name: 'Encrypted Sync and Vault Lock' })).toBeTruthy();
+
+    // Register & start encrypted sync
+    await fireEvent.input(screen.getByPlaceholderText('you@sutra.ink'), {
+      target: { value: 'deb@sutra.ink' },
+    });
+    await fireEvent.input(screen.getByPlaceholderText('8+ characters'), {
+      target: { value: 'sync-account-secret' },
+    });
+    await fireEvent.input(
+      screen.getByPlaceholderText('Encrypts all books, moods & photos before leaving this PC'),
+      { target: { value: 'edo-vault-passphrase' } },
+    );
+    await fireEvent.click(screen.getByRole('button', { name: 'Register & Start Encrypted Sync' }));
+
+    // Recovery key shown once & account connected
+    expect(await screen.findByText(/Backup Recovery Key/i)).toBeTruthy();
+    expect(await screen.findByText('deb@sutra.ink')).toBeTruthy();
+
+    // Switch to Vault Passphrase tab and seal/lock the book
+    await fireEvent.click(screen.getByRole('tab', { name: /Vault Passphrase/i }));
+    await fireEvent.click(screen.getByRole('button', { name: /Seal & Lock Book Now/i }));
+
+    // Cover now shows locked state
+    expect(await screen.findByRole('button', { name: 'Open Book' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Open Sync and Vault Lock' }).textContent).toContain('Unlock');
   });
 });

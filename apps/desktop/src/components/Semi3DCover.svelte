@@ -12,8 +12,11 @@
     coverArtId: EdoArtId;
     mouseX?: number;
     mouseY?: number;
+    syncConnected?: boolean;
+    vaultLocked?: boolean;
     onOpen: () => void;
     onOpenShelf: () => void;
+    onOpenSync: () => void;
     onChangeCoverArt: (artId: EdoArtId) => void;
   }
 
@@ -23,8 +26,11 @@
     coverArtId,
     mouseX = 0,
     mouseY = 0,
+    syncConnected = false,
+    vaultLocked = false,
     onOpen,
     onOpenShelf,
+    onOpenSync,
     onChangeCoverArt,
   }: Props = $props();
 
@@ -179,8 +185,11 @@
     >
       {coverArt.kanji} Edo ASCII Art ▾
     </button>
+    <button type="button" class="dock-pill" onclick={onOpenSync} aria-label="Open Sync and Vault Lock">
+      {vaultLocked ? '鎖 Unlock' : syncConnected ? '雲 Synced' : '雲 Sync'}
+    </button>
     <button type="button" class="dock-pill primary" onclick={triggerOpen} aria-label="Open Book">
-      Open →
+      {vaultLocked ? 'Unlock →' : 'Open →'}
     </button>
     <button
       type="button"

@@ -45,6 +45,7 @@
     currentIndex: number;
     coverArtId: EdoArtId;
     saving: boolean;
+    syncConnected?: boolean;
     mouseX?: number;
     mouseY?: number;
     onSelectIndex: (index: number) => void;
@@ -63,6 +64,7 @@
     onToggleBookmark: (entryId: string, bookmarked: boolean) => Promise<void>;
     onBurnEntry: (entryId: string, hardWipe: boolean) => Promise<void>;
     onSearch: (query: string) => Promise<SearchHit[]>;
+    onOpenSync: () => void;
     onCloseBook: () => void;
     onOpenShelf: () => void;
   }
@@ -73,6 +75,7 @@
     currentIndex,
     coverArtId,
     saving,
+    syncConnected = false,
     mouseX = 0,
     mouseY = 0,
     onSelectIndex,
@@ -84,6 +87,7 @@
     onToggleBookmark,
     onBurnEntry,
     onSearch,
+    onOpenSync,
     onCloseBook,
     onOpenShelf,
   }: Props = $props();
@@ -395,6 +399,15 @@
 
           <div class="tw-right">
             <span class="save-badge">{saving ? 'Saving…' : 'Saved'}</span>
+            <button
+              type="button"
+              class="mini-ctrl"
+              onclick={onOpenSync}
+              aria-label="Open Sync and Vault Lock"
+              title={syncConnected ? 'Encrypted Sync Connected' : 'Encrypted Sync & Vault Lock'}
+            >
+              {syncConnected ? '雲' : '鎖'}
+            </button>
             <button
               type="button"
               class="mini-ctrl"

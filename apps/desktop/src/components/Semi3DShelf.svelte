@@ -15,6 +15,7 @@
     activeBookId: string | null;
     mouseX?: number;
     mouseY?: number;
+    syncConnected?: boolean;
     onSelectBook: (book: Book, openImmediately?: boolean) => void;
     onCreateBook: (req: {
       title: string;
@@ -24,6 +25,7 @@
       seal_inscription: string;
       coverArtId: EdoArtId;
     }) => Promise<void>;
+    onOpenSync: () => void;
     onBack: () => void;
   }
 
@@ -32,8 +34,10 @@
     activeBookId,
     mouseX = 0,
     mouseY = 0,
+    syncConnected = false,
     onSelectBook,
     onCreateBook,
+    onOpenSync,
     onBack,
   }: Props = $props();
 
@@ -143,6 +147,9 @@
         aria-label="Toggle shelf lighting between Golden Dusk and Moonlit Shoji"
       >
         {shelfLighting === 'dusk' ? '☀ Golden Dusk' : '☾ Moonlit Shoji'}
+      </button>
+      <button type="button" class="shelf-btn" onclick={onOpenSync} aria-label="Open Sync and Vault Lock">
+        {syncConnected ? '雲 Synced' : '雲 Sync'}
       </button>
       <button type="button" class="shelf-btn primary" onclick={() => (creating = true)}>
         ＋ Bind New Volume
