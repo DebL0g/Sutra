@@ -40,7 +40,10 @@ async function main() {
     great_wave: toDataUrl(path.join(SCENES_DIR, 'great_wave.jpg')),
     zen_garden: toDataUrl(path.join(SCENES_DIR, 'zen_garden.jpg')),
     enso_incense: toDataUrl(path.join(SCENES_DIR, 'enso_incense.jpg')),
-    cloud_dragon: toDataUrl(path.join(SCENES_DIR, 'cloud_dragon.jpg')),
+    edo_tiger: toDataUrl(path.join(SCENES_DIR, 'edo_tiger.jpg')),
+    edo_snow_leopard: toDataUrl(path.join(SCENES_DIR, 'edo_snow_leopard.jpg')),
+    edo_kitsune_yokai: toDataUrl(path.join(SCENES_DIR, 'edo_kitsune_yokai.jpg')),
+    edo_lantern_yokai: toDataUrl(path.join(SCENES_DIR, 'edo_lantern_yokai.jpg')),
   };
 
   const browser = await chromium.launch({
@@ -146,7 +149,7 @@ async function main() {
         return c.toDataURL('image/jpeg', 0.92);
       }
 
-      // 2. Paper Grain Bump Map (gives Three.js soft matte fiber tooth under light)
+      // 2. Handmade Paper Grain & Subtle Cockling Bump Map (authentic antique Washi tooth, never CG-smooth!)
       function makePaperBump() {
         const s = 512;
         const c = document.createElement('canvas');
@@ -157,32 +160,52 @@ async function main() {
 
         ctx.fillStyle = '#808080';
         ctx.fillRect(0, 0, s, s);
+
+        // Gentle low-frequency handmade paper cockling undulations
+        for (let i = 0; i < 42; i++) {
+          const cx = rng() * s;
+          const cy = rng() * s;
+          const r = 40 + rng() * 110;
+          const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+          const v = rng() > 0.5 ? 168 : 92;
+          g.addColorStop(0, `rgba(${v},${v},${v},0.22)`);
+          g.addColorStop(1, `rgba(${v},${v},${v},0)`);
+          ctx.fillStyle = g;
+          ctx.fillRect(0, 0, s, s);
+        }
+
         const img = ctx.getImageData(0, 0, s, s);
         const d = img.data;
         for (let i = 0; i < d.length; i += 4) {
-          const n = 112 + Math.floor(rng() * 34);
-          d[i] = d[i + 1] = d[i + 2] = n;
+          const jitter = Math.floor((rng() - 0.5) * 44);
+          const v = Math.max(0, Math.min(255, d[i] + jitter));
+          d[i] = d[i + 1] = d[i + 2] = v;
           d[i + 3] = 255;
         }
         ctx.putImageData(img, 0, 0);
 
-        // Soft kozo fibers in relief
-        for (let i = 0; i < 420; i++) {
+        // Prominent embedded kozo mulberry bark fibers in relief
+        for (let i = 0; i < 640; i++) {
           const x = rng() * s;
           const y = rng() * s;
-          const len = 8 + rng() * 24;
+          const len = 10 + rng() * 32;
           const ang = rng() * Math.PI * 2;
-          ctx.strokeStyle = rng() > 0.5 ? 'rgba(210,210,210,0.22)' : 'rgba(60,60,60,0.18)';
-          ctx.lineWidth = 0.9;
+          ctx.strokeStyle = rng() > 0.48 ? 'rgba(235,235,235,0.34)' : 'rgba(38,38,38,0.28)';
+          ctx.lineWidth = 1.0 + rng() * 0.8;
           ctx.beginPath();
           ctx.moveTo(x, y);
-          ctx.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
+          ctx.quadraticCurveTo(
+            x + Math.cos(ang + 0.4) * len * 0.5,
+            y + Math.sin(ang + 0.4) * len * 0.5,
+            x + Math.cos(ang) * len,
+            y + Math.sin(ang) * len,
+          );
           ctx.stroke();
         }
         return c.toDataURL('image/jpeg', 0.88);
       }
 
-      // 3. Soft Woven Linen/Hemp Cloth Bump Map (eliminates hard slab look!)
+      // 3. Hand-Loomed Coarse Edo Linen/Hemp Cloth Bump Map (tactile antique weave & hand-pressed creases!)
       function makeClothBump() {
         const s = 512;
         const c = document.createElement('canvas');
@@ -191,29 +214,42 @@ async function main() {
         const ctx = c.getContext('2d');
         const rng = mulberry32(9912);
 
-        ctx.fillStyle = '#7c7c7c';
+        ctx.fillStyle = '#7a7a7a';
         ctx.fillRect(0, 0, s, s);
 
-        // Fine warp and weft linen threads
-        for (let y = 0; y < s; y += 3) {
-          const shade = 116 + Math.floor(rng() * 32);
-          ctx.fillStyle = `rgb(${shade},${shade},${shade})`;
-          ctx.fillRect(0, y, s, 1.5);
-        }
-        for (let x = 0; x < s; x += 3) {
-          const shade = 104 + Math.floor(rng() * 36);
-          ctx.fillStyle = `rgba(${shade},${shade},${shade},0.55)`;
-          ctx.fillRect(x, 0, 1.5, s);
+        // Soft organic hand-worn cloth ripples
+        for (let i = 0; i < 30; i++) {
+          const cx = rng() * s;
+          const cy = rng() * s;
+          const r = 50 + rng() * 120;
+          const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+          const v = rng() > 0.5 ? 175 : 82;
+          g.addColorStop(0, `rgba(${v},${v},${v},0.26)`);
+          g.addColorStop(1, `rgba(${v},${v},${v},0)`);
+          ctx.fillStyle = g;
+          ctx.fillRect(0, 0, s, s);
         }
 
-        // Subtle organic woven slubs
-        for (let i = 0; i < 240; i++) {
+        // Pronounced hand-loomed warp & weft linen threads
+        for (let y = 0; y < s; y += 3) {
+          const shade = 104 + Math.floor(rng() * 54);
+          ctx.fillStyle = `rgb(${shade},${shade},${shade})`;
+          ctx.fillRect(0, y, s, 1.6);
+        }
+        for (let x = 0; x < s; x += 3) {
+          const shade = 92 + Math.floor(rng() * 58);
+          ctx.fillStyle = `rgba(${shade},${shade},${shade},0.62)`;
+          ctx.fillRect(x, 0, 1.6, s);
+        }
+
+        // Hand-spun irregular fabric slubs & subtle wear creases
+        for (let i = 0; i < 420; i++) {
           const horiz = rng() > 0.5;
           const x = rng() * s;
           const y = rng() * s;
-          const len = 10 + rng() * 38;
-          ctx.strokeStyle = rng() > 0.5 ? 'rgba(205,205,205,0.26)' : 'rgba(55,55,55,0.22)';
-          ctx.lineWidth = 1.2 + rng() * 1.1;
+          const len = 12 + rng() * 48;
+          ctx.strokeStyle = rng() > 0.48 ? 'rgba(232,232,232,0.34)' : 'rgba(34,34,34,0.3)';
+          ctx.lineWidth = 1.4 + rng() * 1.4;
           ctx.beginPath();
           ctx.moveTo(x, y);
           ctx.lineTo(horiz ? x + len : x, horiz ? y : y + len);
@@ -530,18 +566,18 @@ async function main() {
           { gamma: 0.92, inkBoost: 1.05, threshold: 0.36, redThreshold: 0.14 },
         ),
         quiet_hope: await craftDualToneBrailleStamp(
-          sources.crane_pine,
-          { x: 0.08, y: 0.05, w: 0.84, h: 0.88 },
-          { gamma: 0.95, inkBoost: 1.08, threshold: 0.38, redThreshold: 0.12 },
+          sources.edo_tiger,
+          { x: 0.08, y: 0.08, w: 0.84, h: 0.84 },
+          { gamma: 0.96, inkBoost: 1.08, threshold: 0.38, redThreshold: 0.12 },
         ),
         joy: await craftDualToneBrailleStamp(
-          sources.plum_snow,
-          { x: 0.08, y: 0.06, w: 0.84, h: 0.88 },
-          { gamma: 0.95, inkBoost: 1.05, threshold: 0.37, redThreshold: 0.09 },
+          sources.edo_lantern_yokai,
+          { x: 0.08, y: 0.08, w: 0.84, h: 0.84 },
+          { gamma: 0.96, inkBoost: 1.08, threshold: 0.38, redThreshold: 0.1 },
         ),
         gratitude: await craftDualToneBrailleStamp(
           sources.plum_snow,
-          { x: 0.3, y: 0.05, w: 0.68, h: 0.82 },
+          { x: 0.25, y: 0.05, w: 0.72, h: 0.84 },
           { gamma: 0.94, inkBoost: 1.06, threshold: 0.36, redThreshold: 0.09 },
         ),
         melancholy: await craftDualToneBrailleStamp(
@@ -555,14 +591,14 @@ async function main() {
           { gamma: 0.9, inkBoost: 1.08, threshold: 0.36, redThreshold: 0.14 },
         ),
         clarity: await craftDualToneBrailleStamp(
-          sources.cloud_dragon,
-          { x: 0.06, y: 0.06, w: 0.88, h: 0.88 },
-          { gamma: 0.94, inkBoost: 1.06, threshold: 0.37, redThreshold: 0.13 },
+          sources.edo_snow_leopard,
+          { x: 0.1, y: 0.08, w: 0.82, h: 0.84 },
+          { gamma: 0.96, inkBoost: 1.08, threshold: 0.38, redThreshold: 0.12 },
         ),
         longing: await craftDualToneBrailleStamp(
-          sources.enso_incense,
-          { x: 0.36, y: 0.18, w: 0.62, h: 0.78 },
-          { gamma: 0.94, inkBoost: 1.08, threshold: 0.36, redThreshold: 0.11 },
+          sources.edo_kitsune_yokai,
+          { x: 0.08, y: 0.06, w: 0.84, h: 0.88 },
+          { gamma: 0.96, inkBoost: 1.08, threshold: 0.38, redThreshold: 0.1 },
         ),
       };
 
