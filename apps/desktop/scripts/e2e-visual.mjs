@@ -89,7 +89,7 @@ async function main() {
     });
 
     const context = await browser.newContext({
-      viewport: { width: 1240, height: 820 },
+      viewport: { width: 1180, height: 830 },
       deviceScaleFactor: 2,
     });
     const page = await context.newPage();
@@ -102,77 +102,69 @@ async function main() {
 
     await page.goto(url, { waitUntil: 'networkidle' });
 
-    // 1. Antique Aizome Cloth Cover on Cedar Desk with Ezōshi Washi ASCII Plate
+    // 1. Floating Mottled Aizome Wahon Book Cover Only (with thin Yotsume-toji thread & Ezōshi ASCII)
     await page.waitForSelector('h1:has-text("Daily Chronicle")');
-    await page.waitForTimeout(700);
+    await page.waitForTimeout(650);
     await assertWebGlAsciiRendered(page, '.ezoshi-washi-plate canvas');
-    await page.screenshot({ path: path.join(OUT_DIR, '01-cover-antique-cloth.png') });
-    console.log('✓ Captured 01-cover-antique-cloth.png');
+    await page.screenshot({ path: path.join(OUT_DIR, '01-cover-wahon-floating.png') });
+    console.log('✓ Captured 01-cover-wahon-floating.png');
 
-    // 2. Unclasp & Open -> Pure Kozo Washi Spread + Stitched Inner Spine + Suzuribako Rail
+    // 2. Unclasp & Open -> Sunlit Fukurotoji Spread + Stamped Cute-Edo Feelings directly on Washi!
     await page.click('button[aria-label="Unclasp & Open"]');
     await page.waitForSelector('[aria-label="Left Page: The Day"]', { timeout: 3000 });
-    await page.waitForTimeout(700);
-    await assertWebGlAsciiRendered(page, '.sumi-art-window canvas');
-    await page.screenshot({ path: path.join(OUT_DIR, '02-open-kozo-plum-braille.png') });
-    console.log('✓ Captured 02-open-kozo-plum-braille.png');
+    await page.waitForTimeout(650);
+    await assertWebGlAsciiRendered(page, '.sumi-art-box canvas');
+    await page.screenshot({ path: path.join(OUT_DIR, '02-open-fukurotoji-stamps.png') });
+    console.log('✓ Captured 02-open-fukurotoji-stamps.png');
 
-    // 3. Open Suzuribako Heart / Emotion Inkstone Workbench
-    await page.click('button.charm-btn:has-text("Emotions")');
-    await page.waitForSelector('.workbench-tray');
+    // 3. Open Painted Wooden Suzuribako Box -> Red Shuniku Dish + 8 Cute-Edo Woodblock Stamps!
+    await page.click('button.charm-slip:has-text("Stamps & Feelings")');
+    await page.waitForSelector('.wooden-suzuribako');
+    // Stamp the adorable Black Cat in Crimson Silk right onto the page!
+    await page.click('button[aria-label="Cozy Joy (Silk Neko)"]');
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: path.join(OUT_DIR, '03-suzuribako-shuniku-stamps.png') });
+    console.log('✓ Captured 03-suzuribako-shuniku-stamps.png');
+
+    // 4. Close Suzuribako to inspect the stamped Black Neko + Moon Crane + Camellia + Shiba right on the Washi!
+    await page.click('button.lid-close');
     await page.waitForTimeout(250);
-    await page.screenshot({ path: path.join(OUT_DIR, '03-workbench-emotions.png') });
-    console.log('✓ Captured 03-workbench-emotions.png');
+    await page.screenshot({ path: path.join(OUT_DIR, '04-washi-stamped-neko.png') });
+    console.log('✓ Captured 04-washi-stamped-neko.png');
 
-    // 4. Open Insert Studio (Photo -> ASCII / Fusen / Voice / Brush)
-    await page.click('button.charm-btn:has-text("Photo")');
-    await page.waitForTimeout(250);
-    await page.screenshot({ path: path.join(OUT_DIR, '04-workbench-insert.png') });
-    console.log('✓ Captured 04-workbench-insert.png');
-    await page.click('button.tray-close');
-
-    // 5. Switch to Paper/Gallery -> Great Wave in Directional Calligraphic ASCII
+    // 5. Paper & Living Ink Gallery -> Great Wave in Directional ASCII + Kanji-Wash Cloud Dragon
     await page.click('button.edge-slip:has-text("Paper")');
-    await page.click('button.scene-opt:has-text("Great Wave")');
-    await page.click('button.mode-pill:has-text("ASCII")');
-    await page.waitForTimeout(600);
-    await assertWebGlAsciiRendered(page, '.sumi-art-window.gallery canvas');
+    await page.click('button.scene-btn:has-text("Great Wave")');
+    await page.click('button.ink-mode-btn:has-text("ASCII")');
+    await page.waitForTimeout(550);
+    await assertWebGlAsciiRendered(page, '.sumi-art-box.gallery canvas');
     await page.screenshot({ path: path.join(OUT_DIR, '05-great-wave-ascii.png') });
     console.log('✓ Captured 05-great-wave-ascii.png');
 
-    // 6. Song Dynasty Cloud Dragon in SUTRA Kanji-Wash Mode on Smoked Temple Sutra parchment
-    await page.click('button.palette-card:has-text("Smoked Temple Sutra")');
-    await page.click('button.scene-opt:has-text("Cloud Dragon")');
-    await page.click('button.mode-pill:has-text("漢字 Wash")');
-    await page.waitForTimeout(600);
-    await assertWebGlAsciiRendered(page, '.sumi-art-window.gallery canvas');
-    await page.screenshot({ path: path.join(OUT_DIR, '06-cloud-dragon-kanji.png') });
-    console.log('✓ Captured 06-cloud-dragon-kanji.png');
-
-    // 7. Andon Evening (Candlelit Amber Antique Paper) + Crane & Pine + Unfolded Secret Flap
-    await page.click('button.palette-card:has-text("Andon Evening")');
-    await page.click('button.mode-pill:has-text("Braille 8×")');
+    // 6. Andon Evening (Warm Candlelit Amber) + Previous Spread (Tea Spirit & Rain Wagasa Stamps + Unfolded Flap)
+    await page.click('button.palette-opt:has-text("Andon Evening")');
+    await page.click('button.ink-mode-btn:has-text("Braille 8×")');
     await page.click('button.edge-slip:has-text("Spread")');
     await page.click('button[aria-label="Flip to previous spread"]');
-    await page.waitForTimeout(750);
+    await page.waitForTimeout(700);
     await page.click('button.flap-toggle');
-    await page.waitForTimeout(450);
-    await assertWebGlAsciiRendered(page, '.sumi-art-window canvas');
-    await page.screenshot({ path: path.join(OUT_DIR, '07-andon-crane-flap.png') });
-    console.log('✓ Captured 07-andon-crane-flap.png');
+    await page.waitForTimeout(350);
+    await assertWebGlAsciiRendered(page, '.sumi-art-box canvas');
+    await page.screenshot({ path: path.join(OUT_DIR, '06-andon-tea-rain-stamps.png') });
+    console.log('✓ Captured 06-andon-tea-rain-stamps.png');
 
-    // 8. Cedar Wooden Library Shelf with Real Photographed Antique Cloth Covers
+    // 7. 3D-Perspective Edo Bamboo & Cedar Shodana Bookshelf (with bonsai, lacquer box, stacked & upright Wahon books!)
     await page.click('button.edge-slip:has-text("Shelf")');
     await page.waitForSelector('h1:has-text("SUTRA Library")');
-    await page.waitForTimeout(400);
-    await page.screenshot({ path: path.join(OUT_DIR, '08-cedar-library.png') });
-    console.log('✓ Captured 08-cedar-library.png');
+    await page.waitForTimeout(450);
+    await page.screenshot({ path: path.join(OUT_DIR, '07-edo-shodana-shelf.png') });
+    console.log('✓ Captured 07-edo-shodana-shelf.png');
 
     if (errors.length > 0) {
       throw new Error(`Console/page errors detected:\n${errors.join('\n')}`);
     }
 
-    console.log('ALL SUTRA V0.2 PLAYWRIGHT WEBGL2 E2E & VISUAL ASSERTIONS PASSED.');
+    console.log('ALL SUTRA V0.3 PLAYWRIGHT WEBGL2 E2E & VISUAL ASSERTIONS PASSED.');
   } finally {
     if (browser) await browser.close();
     previewProc.kill();

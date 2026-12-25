@@ -3,12 +3,12 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import App from './App.svelte';
 import { resetMockState } from './lib/bridge';
 
-describe('SUTRA v0.2 Antique Edo Book & Suzuribako Workbench', () => {
+describe('SUTRA v0.3 Book-Only Edo Wahon, Cute Stamps & Shodana Shelf', () => {
   beforeEach(() => {
     resetMockState();
   });
 
-  it('boots onto the antique Aizome cover, opens into the stitched Washi spread, and uses the workbench', async () => {
+  it('boots onto the mottled Aizome Wahon cover, unfolds into Fukurotoji Washi, and stamps Cute-Edo feelings', async () => {
     render(App);
 
     expect(await screen.findByRole('heading', { name: 'Daily Chronicle' })).toBeTruthy();
@@ -26,19 +26,19 @@ describe('SUTRA v0.2 Antique Edo Book & Suzuribako Workbench', () => {
 
     expect(screen.getByDisplayValue('Plum Blossoms at Dusk')).toBeTruthy();
 
-    // Open the Suzuribako Heart / Emotion Inkstone drawer and toggle an emotion
-    await fireEvent.click(screen.getByRole('button', { name: /Emotions/i }));
-    expect(await screen.findByText(/Inkstone Emotion Blender/i)).toBeTruthy();
-    await fireEvent.click(screen.getByRole('button', { name: /Serenity/i }));
+    // Open the painted wooden Suzuribako stamp box & stamp Cute-Edo Cozy Joy (Silk Neko)
+    await fireEvent.click(screen.getByRole('button', { name: /Stamps & Feelings/i }));
+    expect(await screen.findByText(/Tap any block to dip/i)).toBeTruthy();
+    await fireEvent.click(screen.getByRole('button', { name: /Cozy Joy \(Silk Neko\)/i }));
 
-    // Open Insert drawer and pin a Fusen sticky margin note
-    await fireEvent.click(screen.getByRole('button', { name: /Photo · Note · Voice · Brush/i }));
-    await fireEvent.click(screen.getByRole('button', { name: /Sticky Fusen Note/i }));
+    // Open Photo / Tanzaku / Brush tab and pin a Tanzaku note slip
+    await fireEvent.click(screen.getByRole('button', { name: /Photo · Tanzaku · Brush · Voice/i }));
+    await fireEvent.click(screen.getByRole('button', { name: /Tanzaku Note Slip/i }));
     await fireEvent.input(
       screen.getByPlaceholderText('Write a margin thought, quote, or reminder...'),
       { target: { value: 'Watch the plum trees at sunrise.' } },
     );
-    await fireEvent.click(screen.getByRole('button', { name: /Pin Fusen Slip to Margin/i }));
+    await fireEvent.click(screen.getByRole('button', { name: /Pin Tanzaku Slip to Page/i }));
     expect(await screen.findByText('Watch the plum trees at sunrise.')).toBeTruthy();
 
     // Switch ASCII render modes cleanly
@@ -46,25 +46,25 @@ describe('SUTRA v0.2 Antique Edo Book & Suzuribako Workbench', () => {
     expect(screen.getByRole('button', { name: /漢字 Wash/i }).className).toContain('active');
   });
 
-  it('navigates the Cedar Library, binds a new volume, flips spreads, searches, and switches antique palettes', async () => {
+  it('navigates the Edo Bamboo Shodana Shelf, binds a new volume, flips spreads, searches, and switches palettes', async () => {
     render(App);
     await screen.findByRole('heading', { name: 'Daily Chronicle' });
 
     await fireEvent.click(screen.getByRole('button', { name: /Library Shelf/i }));
     expect(await screen.findByRole('heading', { name: 'SUTRA Library' })).toBeTruthy();
-    expect(screen.getByText('Andon Evening Scroll')).toBeTruthy();
+    expect(screen.getAllByText('Andon Evening Scroll').length).toBeGreaterThan(0);
 
-    // Bind a brand-new book onto the shelf
-    await fireEvent.click(screen.getByRole('button', { name: /\+ Bind New Volume/i }));
+    // Bind a brand-new book onto the Shodana
+    await fireEvent.click(screen.getByRole('button', { name: /Bind New Volume/i }));
     await fireEvent.input(screen.getByPlaceholderText('e.g. Autumn Reflections'), {
       target: { value: 'Kyoto Tea Diary' },
     });
     await fireEvent.click(screen.getByRole('button', { name: /Bind Volume onto Shelf/i }));
     expect(await screen.findByRole('heading', { name: 'Kyoto Tea Diary' })).toBeTruthy();
 
-    // Open Daily Chronicle spread directly
+    // Open Daily Chronicle spread directly from Shodana
     await fireEvent.click(screen.getByRole('button', { name: /Library Shelf/i }));
-    const openButtons = await screen.findAllByRole('button', { name: /Open Spread/i });
+    const openButtons = await screen.findAllByRole('button', { name: /Open →/i });
     await fireEvent.click(openButtons[0]);
 
     expect(await screen.findByDisplayValue('Plum Blossoms at Dusk')).toBeTruthy();
@@ -85,7 +85,7 @@ describe('SUTRA v0.2 Antique Edo Book & Suzuribako Workbench', () => {
     await fireEvent.submit(searchInput.closest('form')!);
     expect(await screen.findByText('1 Match')).toBeTruthy();
 
-    // Switch antique paper palette to Andon Evening
+    // Switch handmade Washi paper palette to Andon Evening
     await fireEvent.click(screen.getByRole('button', { name: /墨\s*Paper/i }));
     await fireEvent.click(screen.getByRole('button', { name: /Andon Evening/i }));
     expect(screen.getByRole('button', { name: /Andon Evening/i }).className).toContain('selected');
