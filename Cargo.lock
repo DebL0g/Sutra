@@ -3450,6 +3450,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "sutra-ffi"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "chrono",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "sutra-core",
+ "sutra-protocol",
+ "sutra-server",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "sutra-protocol"
 version = "0.1.0"
 dependencies = [

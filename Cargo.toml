@@ -4,6 +4,7 @@ members = [
     "crates/sutra-protocol",
     "crates/sutra-core",
     "crates/sutra-server",
+    "crates/sutra-ffi",
     "apps/desktop/src-tauri",
 ]
 
