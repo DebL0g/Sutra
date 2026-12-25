@@ -16,7 +16,7 @@ use std::path::Path;
 use sutra_protocol::{BookId, EntryId};
 use uuid::Uuid;
 
-const CURRENT_SCHEMA_VERSION: i32 = 1;
+const CURRENT_SCHEMA_VERSION: i32 = 2;
 
 /// Full-text search hit returned by `JournalStore::search_entries`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -92,31 +92,47 @@ impl JournalStore {
     // Vault Header Metadata
     // ---------------------------------------------------------------------
 
-    /// Persists the zero-knowledge `VaultHeader` (contains no plaintext keys).
-    pub fn save_vault_header(&mut self, header: &VaultHeader) -> SutraResult<()> {
-        let json = serde_json::to_string(header).map_err(serde_err)?;
+    /// Persists an arbitrary string value in `vault_meta`.
+    pub fn set_meta(&mut self, key: &str, value: &str) -> SutraResult<()> {
         self.conn
             .execute(
-                "INSERT INTO vault_meta (key, value) VALUES ('vault_header', ?1)
+                "INSERT INTO vault_meta (key, value) VALUES (?1, ?2)
                  ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                params![json],
+                params![key, value],
             )
             .map_err(db_err)?;
         Ok(())
     }
 
-    /// Loads the stored `VaultHeader`, if a vault has been initialized.
-    pub fn load_vault_header(&self) -> SutraResult<Option<VaultHeader>> {
-        let raw: Option<String> = self
-            .conn
+    /// Reads an arbitrary string value from `vault_meta`.
+    pub fn get_meta(&self, key: &str) -> SutraResult<Option<String>> {
+        self.conn
             .query_row(
-                "SELECT value FROM vault_meta WHERE key = 'vault_header'",
-                [],
+                "SELECT value FROM vault_meta WHERE key = ?1",
+                params![key],
                 |row| row.get(0),
             )
             .optional()
+            .map_err(db_err)
+    }
+
+    /// Deletes a key from `vault_meta`.
+    pub fn delete_meta(&mut self, key: &str) -> SutraResult<()> {
+        self.conn
+            .execute("DELETE FROM vault_meta WHERE key = ?1", params![key])
             .map_err(db_err)?;
-        match raw {
+        Ok(())
+    }
+
+    /// Persists the zero-knowledge `VaultHeader` (contains no plaintext keys).
+    pub fn save_vault_header(&mut self, header: &VaultHeader) -> SutraResult<()> {
+        let json = serde_json::to_string(header).map_err(serde_err)?;
+        self.set_meta("vault_header", &json)
+    }
+
+    /// Loads the stored `VaultHeader`, if a vault has been initialized.
+    pub fn load_vault_header(&self) -> SutraResult<Option<VaultHeader>> {
+        match self.get_meta("vault_header")? {
             None => Ok(None),
             Some(json) => Ok(Some(serde_json::from_str(&json).map_err(serde_err)?)),
         }
@@ -409,22 +425,17 @@ impl JournalStore {
         Ok(out)
     }
 
-    /// Toggles the silk ribbon bookmark on an entry.
+    /// Toggles the silk ribbon bookmark on an entry and queues a sync mutation.
     pub fn set_bookmark(&mut self, entry_id: EntryId, bookmarked: bool) -> SutraResult<bool> {
+        let Some(mut entry) = self.get_entry_raw(entry_id)? else {
+            return Ok(false);
+        };
         let now = Utc::now();
-        let affected = self
-            .conn
-            .execute(
-                "UPDATE entries SET is_bookmarked = ?1, updated_at = ?2, version = version + 1
-                 WHERE id = ?3",
-                params![
-                    i32::from(bookmarked),
-                    now.to_rfc3339(),
-                    entry_id.0.to_string()
-                ],
-            )
-            .map_err(db_err)?;
-        Ok(affected > 0)
+        entry.is_bookmarked = bookmarked;
+        entry.updated_at = now;
+        entry.version = entry.version.saturating_add(1);
+        self.upsert_entry(&entry, now)?;
+        Ok(true)
     }
 
     /// Performs the Impermanence ("Let Go") burn ritual on a spread.
@@ -679,6 +690,154 @@ impl JournalStore {
         Ok(out)
     }
 
+    /// Re-queues all existing local books, entries, and attachments into `sync_outbox`
+    /// (used when linking an existing local journal to a sync server for the first time).
+    pub fn enqueue_full_snapshot_for_sync(&mut self) -> SutraResult<usize> {
+        let books = self.list_books(true)?;
+        let mut all_entries = Vec::new();
+        let mut all_attachments = Vec::new();
+        for book in &books {
+            let mut stmt = self
+                .conn
+                .prepare(&format!(
+                    "{ENTRY_SELECT_SQL} WHERE book_id = ?1 ORDER BY entry_date ASC, created_at ASC"
+                ))
+                .map_err(db_err)?;
+            let rows = stmt
+                .query_map(params![book.id.0.to_string()], row_to_entry)
+                .map_err(db_err)?;
+            for row in rows {
+                let entry = row.map_err(db_err)??;
+                let atts = self.list_attachments(entry.id)?;
+                all_attachments.extend(atts);
+                all_entries.push(entry);
+            }
+        }
+
+        let mut queued = 0usize;
+        let tx = self.conn.transaction().map_err(db_err)?;
+        let now_ms = Utc::now().timestamp_millis();
+        let mut counter = 0u32;
+
+        for book in &books {
+            let payload = serde_json::to_string(book).map_err(serde_err)?;
+            enqueue_outbox(&tx, "book", book.id.0, now_ms, counter, &payload)?;
+            counter = counter.saturating_add(1);
+            queued += 1;
+        }
+        for entry in &all_entries {
+            let payload = serde_json::to_string(entry).map_err(serde_err)?;
+            enqueue_outbox(&tx, "entry", entry.id.0, now_ms, counter, &payload)?;
+            counter = counter.saturating_add(1);
+            queued += 1;
+        }
+        for att in &all_attachments {
+            let payload = serde_json::to_string(att).map_err(serde_err)?;
+            enqueue_outbox(&tx, "attachment", att.id, now_ms, counter, &payload)?;
+            counter = counter.saturating_add(1);
+            queued += 1;
+        }
+
+        tx.commit().map_err(db_err)?;
+        if now_ms >= self.last_hlc_ms {
+            self.last_hlc_ms = now_ms;
+            self.last_hlc_counter = counter;
+        }
+        Ok(queued)
+    }
+
+    /// Applies a decrypted remote mutation received from a peer device via HLC Last-Write-Wins
+    /// without re-enqueuing it to `sync_outbox`.
+    pub fn apply_remote_mutation(
+        &mut self,
+        record_kind: &str,
+        record_id: Uuid,
+        hlc_ms: i64,
+        hlc_counter: u32,
+        payload_json: &str,
+        now: DateTime<Utc>,
+    ) -> SutraResult<bool> {
+        let lww_kind = match record_kind {
+            "book" | "book_delete" => "book",
+            "entry" => "entry",
+            "attachment" | "attachment_delete" => "attachment",
+            other => {
+                return Err(SutraError::Sync(format!(
+                    "unsupported remote mutation kind: {other}"
+                )));
+            }
+        };
+
+        // Advance local HLC clock so future local edits always sort after received remote ops.
+        if hlc_ms > self.last_hlc_ms
+            || (hlc_ms == self.last_hlc_ms && hlc_counter > self.last_hlc_counter)
+        {
+            self.last_hlc_ms = hlc_ms;
+            self.last_hlc_counter = hlc_counter;
+        }
+
+        let tx = self.conn.transaction().map_err(db_err)?;
+        let prev_hlc: Option<(i64, i64)> = tx
+            .query_row(
+                "SELECT hlc_ms, hlc_counter FROM sync_record_hlc
+                 WHERE record_kind = ?1 AND record_id = ?2",
+                params![lww_kind, record_id.to_string()],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map_err(db_err)?;
+
+        if let Some((prev_ms, prev_ctr)) = prev_hlc {
+            let incoming = (hlc_ms, i64::from(hlc_counter));
+            if incoming < (prev_ms, prev_ctr) {
+                tx.commit().map_err(db_err)?;
+                return Ok(false);
+            }
+        }
+
+        match record_kind {
+            "book" => apply_remote_book(&tx, payload_json)?,
+            "book_delete" => {
+                let id_str = record_id.to_string();
+                tx.execute(
+                    "DELETE FROM entries_fts WHERE book_id = ?1",
+                    params![id_str],
+                )
+                .map_err(db_err)?;
+                tx.execute("DELETE FROM books WHERE id = ?1", params![id_str])
+                    .map_err(db_err)?;
+            }
+            "entry" => apply_remote_entry(&tx, payload_json, now)?,
+            "attachment" => apply_remote_attachment(&tx, payload_json)?,
+            "attachment_delete" => {
+                tx.execute(
+                    "DELETE FROM attachments WHERE id = ?1",
+                    params![record_id.to_string()],
+                )
+                .map_err(db_err)?;
+            }
+            _ => {}
+        }
+
+        tx.execute(
+            "INSERT INTO sync_record_hlc (record_kind, record_id, hlc_ms, hlc_counter)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(record_kind, record_id) DO UPDATE SET
+                hlc_ms = excluded.hlc_ms,
+                hlc_counter = excluded.hlc_counter",
+            params![
+                lww_kind,
+                record_id.to_string(),
+                hlc_ms,
+                i64::from(hlc_counter)
+            ],
+        )
+        .map_err(db_err)?;
+
+        tx.commit().map_err(db_err)?;
+        Ok(true)
+    }
+
     /// Marks the given outbox operation IDs as synced after server acknowledgment.
     pub fn mark_outbox_synced(&mut self, op_ids: &[Uuid]) -> SutraResult<usize> {
         let tx = self.conn.transaction().map_err(db_err)?;
@@ -794,10 +953,164 @@ fn run_migrations(conn: &Connection) -> SutraResult<()> {
         )
         .map_err(db_err)?;
 
+        conn.execute_batch("PRAGMA user_version = 1;")
+            .map_err(db_err)?;
+    }
+
+    if version < 2 {
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS sync_record_hlc (
+                record_kind TEXT NOT NULL,
+                record_id TEXT NOT NULL,
+                hlc_ms INTEGER NOT NULL,
+                hlc_counter INTEGER NOT NULL,
+                PRIMARY KEY (record_kind, record_id)
+            );",
+        )
+        .map_err(db_err)?;
         conn.execute_batch(&format!("PRAGMA user_version = {CURRENT_SCHEMA_VERSION};"))
             .map_err(db_err)?;
     }
 
+    Ok(())
+}
+
+fn apply_remote_book(tx: &Transaction<'_>, payload_json: &str) -> SutraResult<()> {
+    let book: Book = serde_json::from_str(payload_json).map_err(serde_err)?;
+    let theme_json = serde_json::to_string(&book.theme).map_err(serde_err)?;
+    let fabric_json = serde_json::to_string(&book.cover_fabric).map_err(serde_err)?;
+    tx.execute(
+        "INSERT INTO books (
+            id, title, subtitle, theme, cover_fabric, seal_inscription,
+            cover_ascii, sort_order, is_archived, created_at, updated_at
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+         ON CONFLICT(id) DO UPDATE SET
+            title = excluded.title,
+            subtitle = excluded.subtitle,
+            theme = excluded.theme,
+            cover_fabric = excluded.cover_fabric,
+            seal_inscription = excluded.seal_inscription,
+            cover_ascii = excluded.cover_ascii,
+            sort_order = excluded.sort_order,
+            is_archived = excluded.is_archived,
+            updated_at = excluded.updated_at",
+        params![
+            book.id.0.to_string(),
+            book.title,
+            book.subtitle,
+            theme_json,
+            fabric_json,
+            book.seal_inscription,
+            book.cover_ascii,
+            book.sort_order,
+            i32::from(book.is_archived),
+            book.created_at.to_rfc3339(),
+            book.updated_at.to_rfc3339(),
+        ],
+    )
+    .map_err(db_err)?;
+    Ok(())
+}
+
+fn apply_remote_entry(
+    tx: &Transaction<'_>,
+    payload_json: &str,
+    now: DateTime<Utc>,
+) -> SutraResult<()> {
+    let entry: SpreadEntry = serde_json::from_str(payload_json).map_err(serde_err)?;
+    let extra_pages_json = serde_json::to_string(&entry.extra_pages).map_err(serde_err)?;
+    let emotions_json = serde_json::to_string(&entry.emotions).map_err(serde_err)?;
+    let hanko_json = entry
+        .hanko_stamp
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()
+        .map_err(serde_err)?;
+    let tags_json = serde_json::to_string(&entry.tags).map_err(serde_err)?;
+    tx.execute(
+        "INSERT INTO entries (
+            id, book_id, entry_date, title, day_narrative, truth_narrative,
+            extra_pages_json, emotions_json, energy_level, calm_level,
+            body_feel, hanko_stamp_json, sealed_flap, time_capsule_unlock_at,
+            is_bookmarked, burned_at, tags_json, version, created_at, updated_at
+         ) VALUES (
+            ?1, ?2, ?3, ?4, ?5, ?6,
+            ?7, ?8, ?9, ?10,
+            ?11, ?12, ?13, ?14,
+            ?15, ?16, ?17, ?18, ?19, ?20
+         )
+         ON CONFLICT(id) DO UPDATE SET
+            entry_date = excluded.entry_date,
+            title = excluded.title,
+            day_narrative = excluded.day_narrative,
+            truth_narrative = excluded.truth_narrative,
+            extra_pages_json = excluded.extra_pages_json,
+            emotions_json = excluded.emotions_json,
+            energy_level = excluded.energy_level,
+            calm_level = excluded.calm_level,
+            body_feel = excluded.body_feel,
+            hanko_stamp_json = excluded.hanko_stamp_json,
+            sealed_flap = excluded.sealed_flap,
+            time_capsule_unlock_at = excluded.time_capsule_unlock_at,
+            is_bookmarked = excluded.is_bookmarked,
+            burned_at = excluded.burned_at,
+            tags_json = excluded.tags_json,
+            version = excluded.version,
+            updated_at = excluded.updated_at",
+        params![
+            entry.id.0.to_string(),
+            entry.book_id.0.to_string(),
+            entry.entry_date.format("%Y-%m-%d").to_string(),
+            entry.title,
+            entry.day_narrative,
+            entry.truth_narrative,
+            extra_pages_json,
+            emotions_json,
+            entry.energy_level.map(i32::from),
+            entry.calm_level.map(i32::from),
+            entry.body_feel,
+            hanko_json,
+            entry.sealed_flap,
+            entry.time_capsule_unlock_at.map(|ts| ts.to_rfc3339()),
+            i32::from(entry.is_bookmarked),
+            entry.burned_at.map(|ts| ts.to_rfc3339()),
+            tags_json,
+            i64::try_from(entry.version).unwrap_or(i64::MAX),
+            entry.created_at.to_rfc3339(),
+            entry.updated_at.to_rfc3339(),
+        ],
+    )
+    .map_err(db_err)?;
+    sync_fts_row(tx, &entry, now)?;
+    Ok(())
+}
+
+fn apply_remote_attachment(tx: &Transaction<'_>, payload_json: &str) -> SutraResult<()> {
+    let attachment: Attachment = serde_json::from_str(payload_json).map_err(serde_err)?;
+    let kind_json = serde_json::to_string(&attachment.kind).map_err(serde_err)?;
+    let side_json = serde_json::to_string(&attachment.side).map_err(serde_err)?;
+    tx.execute(
+        "INSERT INTO attachments (
+            id, entry_id, kind, side, title, ascii_payload, blob_ref, duration_ms, created_at
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+         ON CONFLICT(id) DO UPDATE SET
+            title = excluded.title,
+            ascii_payload = excluded.ascii_payload,
+            blob_ref = excluded.blob_ref,
+            duration_ms = excluded.duration_ms",
+        params![
+            attachment.id.to_string(),
+            attachment.entry_id.0.to_string(),
+            kind_json,
+            side_json,
+            attachment.title,
+            attachment.ascii_payload,
+            attachment.blob_ref,
+            attachment.duration_ms.map(i64::from),
+            attachment.created_at.to_rfc3339(),
+        ],
+    )
+    .map_err(db_err)?;
     Ok(())
 }
 

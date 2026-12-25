@@ -12,6 +12,7 @@ pub mod ascii_scene;
 pub mod crypto;
 pub mod model;
 pub mod storage;
+pub mod sync;
 
 pub use model::BookTheme;
 
