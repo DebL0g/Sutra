@@ -3,8 +3,18 @@ import type { BookTheme, CoverFabric, InkLayer, SumiSceneKind } from './bridge';
 export interface ThemePalette {
   id: BookTheme;
   name: string;
+  worldName: string;
   kanji: string;
   tagline: string;
+  // Surrounding Shiori-Style Lantern Sanctuary World Tokens
+  sanctuaryBg: string;
+  accent: string;
+  accent2: string;
+  accentSoft: string;
+  accentGlow: string;
+  shojiBg: string;
+  shojiRibbon: string;
+  // Physical Handmade Edo Washi Paper Tokens Inside the Book
   paperBase: string;
   paperEdge: string;
   paperTint: string;
@@ -36,21 +46,29 @@ export interface FabricStyle {
 }
 
 /**
- * Four authentic antique Edo Japanese & Song Dynasty handmade paper palettes.
- * Bright sunlit cream-ivory Fukurotoji washi, tea-smoked sutra parchment,
- * warm candlelit Andon honey paper, and pale Song Xuan slate-indigo paper.
+ * Four unified SUTRA × Shiori Sanctuary Worlds.
+ * Each world harmonizes the lantern-lit Shoji room, pixel botanical wraps, and the
+ * authentic handmade antique Washi paper inside the book.
  */
 export const BOOK_THEMES: Record<BookTheme, ThemePalette> = {
   washi_ink: {
     id: 'washi_ink',
     name: 'Kōzo Morning',
+    worldName: 'Bamboo Sanctuary',
     kanji: '楮紙',
     tagline: 'Sunlit cream-ivory mulberry washi & pine-soot sumi',
+    sanctuaryBg: '#101815',
+    accent: '#78c9a1',
+    accent2: '#e8c47a',
+    accentSoft: 'rgba(120, 201, 161, 0.16)',
+    accentGlow: 'rgba(120, 201, 161, 0.42)',
+    shojiBg: 'rgba(17, 24, 21, 0.86)',
+    shojiRibbon: 'rgba(23, 32, 28, 0.78)',
     paperBase: '#f5ede0',
     paperEdge: '#e3d5bc',
     paperTint: 'rgba(245, 237, 224, 0.14)',
     paperGutter: 'rgba(66, 52, 36, 0.22)',
-    paperRule: 'rgba(54, 44, 34, 0.14)',
+    paperRule: 'rgba(54, 44, 34, 0.13)',
     inkPrimary: '#221c17',
     inkMuted: '#5e5042',
     inkMist: '#908272',
@@ -59,20 +77,28 @@ export const BOOK_THEMES: Record<BookTheme, ThemePalette> = {
     boardBg: '#2e4951',
     boardRim: '#cbb487',
     pageStack: '#e4d8c3',
-    shadowColor: 'rgba(28, 22, 16, 0.34)',
+    shadowColor: 'rgba(8, 12, 10, 0.56)',
     paperFilter: 'none',
     isDark: false,
   },
   bamboo_scroll: {
     id: 'bamboo_scroll',
     name: 'Smoked Temple Sutra',
+    worldName: 'Autumn Maple',
     kanji: '古写経',
     tagline: 'Tea-washed & incense-aged antique cream parchment',
+    sanctuaryBg: '#17110e',
+    accent: '#e07d52',
+    accent2: '#f0c574',
+    accentSoft: 'rgba(224, 125, 82, 0.16)',
+    accentGlow: 'rgba(224, 125, 82, 0.42)',
+    shojiBg: 'rgba(26, 19, 15, 0.88)',
+    shojiRibbon: 'rgba(34, 24, 19, 0.80)',
     paperBase: '#ece0c7',
     paperEdge: '#d4be96',
-    paperTint: 'rgba(202, 172, 122, 0.24)',
+    paperTint: 'rgba(202, 172, 122, 0.22)',
     paperGutter: 'rgba(72, 50, 26, 0.26)',
-    paperRule: 'rgba(78, 56, 32, 0.16)',
+    paperRule: 'rgba(78, 56, 32, 0.15)',
     inkPrimary: '#2a1f16',
     inkMuted: '#654f38',
     inkMist: '#917a60',
@@ -81,20 +107,28 @@ export const BOOK_THEMES: Record<BookTheme, ThemePalette> = {
     boardBg: '#5a4431',
     boardRim: '#ccb07c',
     pageStack: '#d8c5a2',
-    shadowColor: 'rgba(30, 20, 10, 0.36)',
+    shadowColor: 'rgba(10, 6, 4, 0.62)',
     paperFilter: 'none',
     isDark: false,
   },
   midnight_obsidian: {
     id: 'midnight_obsidian',
     name: 'Andon Evening',
+    worldName: 'Sakura Dusk',
     kanji: '行灯',
     tagline: 'Warm candlelit honey-amber paper for late-night writing',
-    paperBase: '#e4cea8',
-    paperEdge: '#c6a87a',
-    paperTint: 'rgba(182, 134, 72, 0.28)',
-    paperGutter: 'rgba(58, 36, 16, 0.30)',
-    paperRule: 'rgba(72, 48, 24, 0.18)',
+    sanctuaryBg: '#161119',
+    accent: '#e89ab2',
+    accent2: '#f2c985',
+    accentSoft: 'rgba(232, 154, 178, 0.16)',
+    accentGlow: 'rgba(232, 154, 178, 0.42)',
+    shojiBg: 'rgba(24, 18, 28, 0.88)',
+    shojiRibbon: 'rgba(32, 24, 37, 0.80)',
+    paperBase: '#e6d3b1',
+    paperEdge: '#c8ab7f',
+    paperTint: 'rgba(182, 134, 72, 0.24)',
+    paperGutter: 'rgba(58, 36, 16, 0.28)',
+    paperRule: 'rgba(72, 48, 24, 0.16)',
     inkPrimary: '#261b12',
     inkMuted: '#5d452e',
     inkMist: '#866b4c',
@@ -103,20 +137,28 @@ export const BOOK_THEMES: Record<BookTheme, ThemePalette> = {
     boardBg: '#37291e',
     boardRim: '#c59e58',
     pageStack: '#ccb187',
-    shadowColor: 'rgba(24, 15, 7, 0.42)',
+    shadowColor: 'rgba(8, 5, 10, 0.66)',
     paperFilter: 'none',
     isDark: false,
   },
   indigo_silk: {
     id: 'indigo_silk',
     name: 'Song Xuan Indigo',
+    worldName: 'Koi Nocturne',
     kanji: '宣紙藍',
     tagline: 'Pale antique Chinese Xuan paper & aizome slate ruling',
+    sanctuaryBg: '#0f151d',
+    accent: '#7cb4e0',
+    accent2: '#f09e66',
+    accentSoft: 'rgba(124, 180, 224, 0.16)',
+    accentGlow: 'rgba(124, 180, 224, 0.42)',
+    shojiBg: 'rgba(16, 23, 32, 0.88)',
+    shojiRibbon: 'rgba(22, 31, 43, 0.80)',
     paperBase: '#efeee6',
     paperEdge: '#d8d7cb',
-    paperTint: 'rgba(222, 228, 224, 0.22)',
+    paperTint: 'rgba(222, 228, 224, 0.2)',
     paperGutter: 'rgba(36, 52, 66, 0.22)',
-    paperRule: 'rgba(52, 72, 88, 0.15)',
+    paperRule: 'rgba(52, 72, 88, 0.14)',
     inkPrimary: '#1d242b',
     inkMuted: '#4c5c6b',
     inkMist: '#7e8e9d',
@@ -125,7 +167,7 @@ export const BOOK_THEMES: Record<BookTheme, ThemePalette> = {
     boardBg: '#2b444e',
     boardRim: '#bdc8d0',
     pageStack: '#dbdad0',
-    shadowColor: 'rgba(20, 28, 36, 0.34)',
+    shadowColor: 'rgba(6, 10, 16, 0.6)',
     paperFilter: 'none',
     isDark: false,
   },
@@ -266,6 +308,13 @@ export function resolveInkLayerColor(layer: InkLayer, palette: ThemePalette): st
 
 export function themeCssVars(palette: ThemePalette): string {
   return [
+    `--sanctuary-bg: ${palette.sanctuaryBg}`,
+    `--accent: ${palette.accent}`,
+    `--accent-2: ${palette.accent2}`,
+    `--accent-soft: ${palette.accentSoft}`,
+    `--accent-glow: ${palette.accentGlow}`,
+    `--shoji-bg: ${palette.shojiBg}`,
+    `--shoji-ribbon: ${palette.shojiRibbon}`,
     `--paper-base: ${palette.paperBase}`,
     `--paper-edge: ${palette.paperEdge}`,
     `--paper-tint: ${palette.paperTint}`,
@@ -280,6 +329,5 @@ export function themeCssVars(palette: ThemePalette): string {
     `--board-rim: ${palette.boardRim}`,
     `--page-stack: ${palette.pageStack}`,
     `--shadow-color: ${palette.shadowColor}`,
-    `--paper-filter: ${palette.paperFilter}`,
   ].join('; ');
 }

@@ -1,16 +1,29 @@
 :root {
-  --washi-bg: #f5ede0;
-  --washi-edge: #e6d7bf;
-  --sumi-ink: #1d1814;
-  --sumi-muted: #66584a;
-  --vermilion-seal: #b5322a;
-  --silk-binding: #25211e;
-  --gold-thread: #c9a35d;
-  --font-serif: 'Georgia', 'Palatino Linotype', 'Noto Serif', 'Times New Roman', serif;
-  --font-mono: 'Cascadia Mono', 'JetBrains Mono', 'Consolas', monospace;
+  --font-brand: 'Cormorant Garamond', 'Shippori Mincho', Georgia, serif;
+  --font-display: 'Shippori Mincho', 'Fraunces', Georgia, serif;
+  --font-serif: 'Shippori Mincho', 'Kiwi Maru', Georgia, serif;
+  --font-pixel: 'Silkscreen', 'Cascadia Mono', monospace;
+  --font-sans: 'Segoe UI Variable', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --font-mono: 'Cascadia Mono', 'JetBrains Mono', Consolas, monospace;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* Default Bamboo Sanctuary tokens (dynamically overridden per active world) */
+  --sanctuary-bg: #101815;
+  --accent: #74c49c;
+  --accent-2: #e8c47a;
+  --accent-soft: rgba(116, 196, 156, 0.16);
+  --accent-glow: rgba(116, 196, 156, 0.42);
+  --shoji-bg: rgba(18, 22, 20, 0.84);
+  --shoji-ribbon: rgba(24, 28, 26, 0.72);
+  --shoji-border: rgba(246, 232, 206, 0.15);
+  --shoji-border-strong: rgba(246, 232, 206, 0.28);
+  --text-light: #f6f0e4;
+  --text-light-muted: rgba(246, 240, 228, 0.62);
 }
 
-* {
+*,
+*::before,
+*::after {
   box-sizing: border-box;
 }
 
@@ -21,10 +34,48 @@ body,
   height: 100%;
   margin: 0;
   padding: 0;
-  background: transparent;
-  color: var(--sumi-ink);
-  font-family: var(--font-serif);
+  background: var(--sanctuary-bg);
+  color: var(--text-light);
+  font-family: var(--font-sans);
   overflow: hidden;
   user-select: none;
   -webkit-font-smoothing: antialiased;
+}
+
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(246, 232, 206, 0.22);
+  border-radius: 99px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--accent);
+}
+
+/* Shiori-style squash-and-stretch stamp spring */
+@keyframes sutraSquash {
+  0% {
+    transform: scale(1);
+  }
+  32% {
+    transform: scale(1.12, 0.9);
+  }
+  65% {
+    transform: scale(0.95, 1.05);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.is-squashing {
+  animation: sutraSquash 0.32s var(--ease);
 }

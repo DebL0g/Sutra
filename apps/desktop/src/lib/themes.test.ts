@@ -34,6 +34,7 @@ describe('Edo antique book themes, cloth fabrics, and Sumi-e catalog', () => {
     expect(vars).toContain('--paper-base:');
     expect(vars).toContain('--ink-primary:');
     expect(vars).toContain('--vermilion:');
-    expect(vars).toContain('--paper-filter:');
+    expect(vars).toContain('--sanctuary-bg:');
+    expect(vars).toContain('--accent:');
   });
 });

@@ -3,12 +3,12 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import App from './App.svelte';
 import { resetMockState } from './lib/bridge';
 
-describe('SUTRA v0.3 Book-Only Edo Wahon, Cute Stamps & Shodana Shelf', () => {
+describe('SUTRA × Shiori Sanctuary — Book, Medallion Stamps & Library', () => {
   beforeEach(() => {
     resetMockState();
   });
 
-  it('boots onto the mottled Aizome Wahon cover, unfolds into Fukurotoji Washi, and stamps Cute-Edo feelings', async () => {
+  it('boots onto the mottled Aizome Wahon cover, unfolds into Fukurotoji Washi, and stamps Fine-Art Edo medallions', async () => {
     render(App);
 
     expect(await screen.findByRole('heading', { name: 'Daily Chronicle' })).toBeTruthy();
@@ -26,10 +26,10 @@ describe('SUTRA v0.3 Book-Only Edo Wahon, Cute Stamps & Shodana Shelf', () => {
 
     expect(screen.getByDisplayValue('Plum Blossoms at Dusk')).toBeTruthy();
 
-    // Open the painted wooden Suzuribako stamp box & stamp Cute-Edo Cozy Joy (Silk Neko)
+    // Open the translucent Shoji Suzuribako drawer & stamp Warm Joy (Crimson Plum) medallion
     await fireEvent.click(screen.getByRole('button', { name: /Stamps & Feelings/i }));
-    expect(await screen.findByText(/Tap any block to dip/i)).toBeTruthy();
-    await fireEvent.click(screen.getByRole('button', { name: /Cozy Joy \(Silk Neko\)/i }));
+    expect(await screen.findByText(/Tap any medallion to dip/i)).toBeTruthy();
+    await fireEvent.click(screen.getByRole('button', { name: /Warm Joy \(Crimson Plum\)/i }));
 
     // Open Photo / Tanzaku / Brush tab and pin a Tanzaku note slip
     await fireEvent.click(screen.getByRole('button', { name: /Photo · Tanzaku · Brush · Voice/i }));
@@ -46,13 +46,13 @@ describe('SUTRA v0.3 Book-Only Edo Wahon, Cute Stamps & Shodana Shelf', () => {
     expect(screen.getByRole('button', { name: /漢字 Wash/i }).className).toContain('active');
   });
 
-  it('navigates the Edo Bamboo Shodana Shelf, binds a new volume, flips spreads, searches, and switches palettes', async () => {
+  it('navigates the Shoji Library, binds a new volume, flips spreads, searches, and switches Sanctuary Worlds', async () => {
     render(App);
     await screen.findByRole('heading', { name: 'Daily Chronicle' });
 
-    await fireEvent.click(screen.getByRole('button', { name: /Library Shelf/i }));
+    await fireEvent.click(screen.getByRole('button', { name: /二\s*Library/i }));
     expect(await screen.findByRole('heading', { name: 'SUTRA Library' })).toBeTruthy();
-    expect(screen.getAllByText('Andon Evening Scroll').length).toBeGreaterThan(0);
+    expect(screen.getByText('Andon Evening Scroll')).toBeTruthy();
 
     // Bind a brand-new book onto the Shodana
     await fireEvent.click(screen.getByRole('button', { name: /Bind New Volume/i }));
@@ -62,8 +62,8 @@ describe('SUTRA v0.3 Book-Only Edo Wahon, Cute Stamps & Shodana Shelf', () => {
     await fireEvent.click(screen.getByRole('button', { name: /Bind Volume onto Shelf/i }));
     expect(await screen.findByRole('heading', { name: 'Kyoto Tea Diary' })).toBeTruthy();
 
-    // Open Daily Chronicle spread directly from Shodana
-    await fireEvent.click(screen.getByRole('button', { name: /Library Shelf/i }));
+    // Open Daily Chronicle spread directly from Library
+    await fireEvent.click(screen.getByRole('button', { name: /二\s*Library/i }));
     const openButtons = await screen.findAllByRole('button', { name: /Open →/i });
     await fireEvent.click(openButtons[0]);
 
@@ -78,15 +78,15 @@ describe('SUTRA v0.3 Book-Only Edo Wahon, Cute Stamps & Shodana Shelf', () => {
       { timeout: 1400 },
     );
 
-    // Search via FTS5 Search slip
-    await fireEvent.click(screen.getByRole('button', { name: /Search/i }));
+    // Search via top Shoji Search tab
+    await fireEvent.click(screen.getByRole('button', { name: /四\s*Search/i }));
     const searchInput = await screen.findByLabelText('Search journal entries');
     await fireEvent.input(searchInput, { target: { value: 'hojicha' } });
     await fireEvent.submit(searchInput.closest('form')!);
     expect(await screen.findByText('1 Match')).toBeTruthy();
 
-    // Switch handmade Washi paper palette to Andon Evening
-    await fireEvent.click(screen.getByRole('button', { name: /墨\s*Paper/i }));
+    // Switch Sanctuary World to Andon Evening (Sakura Dusk)
+    await fireEvent.click(screen.getByRole('button', { name: /三\s*Worlds/i }));
     await fireEvent.click(screen.getByRole('button', { name: /Andon Evening/i }));
     expect(screen.getByRole('button', { name: /Andon Evening/i }).className).toContain('selected');
   });

@@ -1,11 +1,10 @@
 <script lang="ts">
   /**
-   * Physical Edo Suzuribako (Painted Calligraphy & Stamp Box) + Red Shuniku Paste Dish.
+   * Shiori-Grade Translucent Shoji Suzuribako Stamp & Calligraphy Box.
    *
-   * Directly inspired by Edo Surimono writing boxes & cute Ukiyo-e woodblock stamps:
-   * - ZERO dark rectangular SaaS toolbar
-   * - ZERO ugly HTML range sliders (uses tappable vermilion petals & ink-stone drops!)
-   * - Dip & stamp adorable Edo woodblock feelings directly onto your Washi spread!
+   * Matches Shiori's exact `.shoji-panel` aesthetic while displaying Curated Fine-Art Edo Medallions,
+   * the round ceramic Shuniku red stamp-paste dish, carved Hanko chops, tappable ink-stone drops
+   * (zero HTML range sliders!), Photo->ASCII studio, Tanzaku slips, Voice Scroll, Sumi Brush, and Burn Ritual.
    */
 
   import { onDestroy } from 'svelte';
@@ -17,12 +16,7 @@
     type SpreadEntry,
     type SpreadSide,
   } from '../lib/bridge';
-  import {
-    isSoundEnabled,
-    playHankoStampSound,
-    playPaperTurnSound,
-    setSoundEnabled,
-  } from '../lib/edoAudio';
+  import { playHankoStampSound, playPaperTurnSound } from '../lib/edoAudio';
   import {
     EDO_FEELING_STAMPS,
     intensityToPetals,
@@ -30,7 +24,7 @@
     stampForEmotion,
   } from '../lib/edoStamps';
   import type { AsciiRenderMode } from '../lib/gpuAsciiEngine';
-  import EdoStampArt from './EdoStampArt.svelte';
+  import { magnetic, triggerSquash } from '../lib/sutraMotion';
   import HankoSeal from './HankoSeal.svelte';
 
   interface Props {
@@ -59,39 +53,23 @@
     onStampFx,
   }: Props = $props();
 
-  let muted = $state(!isSoundEnabled());
-  let dippingShuniku = $state(false);
+  let shunikuEl: HTMLDivElement | undefined = $state();
   let customEmotionLabel = $state('');
   let tagInput = $state('');
 
-  const stampBlocks = $derived(
-    EDO_FEELING_STAMPS.map((item) => {
-      const activeIdx = entry.emotions.findIndex((e) => e.kind === item.emotion);
-      return {
-        item,
-        activeIdx,
-        activeEmo: activeIdx >= 0 ? entry.emotions[activeIdx] : null,
-      };
-    }),
-  );
-
-  // Artifact sub-tabs inside the Suzuribako wooden tray
   let artifactTab = $state<'photo' | 'fusen' | 'voice' | 'doodle'>('photo');
   let targetSide = $state<SpreadSide>('left_day');
 
-  // Photo -> ASCII Woodblock Print
   let photoStyle = $state<AsciiPhotoStyle>('braille_ultra');
-  let photoContrastLevel = $state(3); // 1..5 tappable ink-drop contrast
+  let photoContrastLevel = $state(3);
   let photoCaption = $state('');
   let photoPreviewText = $state('');
   let photoConverting = $state(false);
   let lastPhotoBytes = $state<Uint8Array | null>(null);
 
-  // Tanzaku Sticky Paper Slip
   let fusenText = $state('');
   let fusenColor = $state<'ochre' | 'sage' | 'blush' | 'indigo'>('blush');
 
-  // Voice Scroll
   let recordingVoice = $state(false);
   let voiceTitle = $state('');
   let voiceBars = $state<number[]>([2, 4, 6, 3, 5, 7, 4, 2, 5, 6, 3, 4]);
@@ -99,13 +77,11 @@
   let voiceTimer: ReturnType<typeof setInterval> | null = null;
   let mediaRecorder: MediaRecorder | null = null;
 
-  // Sumi Brush Pad
   let doodleCanvas: HTMLCanvasElement | undefined = $state();
   let doodleDrawing = false;
   let doodleInk = $state<'#221c17' | '#b53a2d' | '#2e4c54'>('#221c17');
   let doodleTitle = $state('');
 
-  // Hanko & Rituals
   const HANKO_PRESETS = [
     { glyph: '静', caption: 'Stillness' },
     { glyph: '心', caption: 'Heart' },
@@ -120,23 +96,30 @@
   let capsuleDays = $state(7);
   let burnHardWipe = $state(true);
 
-  function triggerDipAnim() {
-    dippingShuniku = true;
-    setTimeout(() => {
-      dippingShuniku = false;
-    }, 280);
+  const stampBlocks = $derived(
+    EDO_FEELING_STAMPS.map((item) => {
+      const activeIdx = entry.emotions.findIndex((e) => e.kind === item.emotion);
+      return {
+        item,
+        activeIdx,
+        activeEmo: activeIdx >= 0 ? entry.emotions[activeIdx] : null,
+      };
+    }),
+  );
+
+  function dipShuniku() {
+    triggerSquash(shunikuEl);
+    playHankoStampSound();
   }
 
   function toggleEmotionStamp(kind: EmotionKind) {
-    triggerDipAnim();
-    playHankoStampSound();
+    dipShuniku();
     const exists = entry.emotions.findIndex((e) => e.kind === kind);
     if (exists >= 0) {
       onPatchEntry({ emotions: entry.emotions.filter((_, idx) => idx !== exists) });
     } else {
-      const next = [...entry.emotions, { kind, label: null, intensity: 80 }];
-      onPatchEntry({ emotions: next });
-      onStampFx?.(stampForEmotion(kind).stampTitle);
+      onPatchEntry({ emotions: [...entry.emotions, { kind, label: null, intensity: 80 }] });
+      onStampFx?.(stampForEmotion(kind).artworkName);
     }
   }
 
@@ -151,8 +134,7 @@
   function addCustomNuance() {
     const trimmed = customEmotionLabel.trim();
     if (!trimmed) return;
-    triggerDipAnim();
-    playHankoStampSound();
+    dipShuniku();
     onPatchEntry({
       emotions: [...entry.emotions, { kind: 'custom', label: trimmed, intensity: 80 }],
     });
@@ -177,8 +159,7 @@
   }
 
   function stampHanko(glyph: string, caption: string) {
-    triggerDipAnim();
-    playHankoStampSound();
+    dipShuniku();
     onPatchEntry({
       hanko_stamp: {
         glyph,
@@ -372,405 +353,404 @@
     });
   }
 
-  function toggleSound() {
-    muted = !muted;
-    setSoundEnabled(!muted);
-    if (!muted) playPaperTurnSound();
-  }
-
   onDestroy(() => {
     if (voiceTimer) clearInterval(voiceTimer);
   });
 </script>
 
 <div class="suzuribako-dock">
-  <!-- Painted Wooden Edo Suzuribako Stamp & Inkstone Box (Slides up gracefully like a real desk tray!) -->
   {#if isOpen}
-    <section class="wooden-suzuribako" aria-label="Suzuribako Edo Stamp & Calligraphy Box">
-      <!-- Delicate Woodblock Header Rim with Tabs -->
-      <header class="box-lid-rim">
+    <section class="shoji-suzuribako" aria-label="Suzuribako Edo Medallion & Calligraphy Box">
+      <header class="shoji-ribbon">
         <div class="box-tabs">
           <button
             type="button"
             class={['box-tab', activeSection === 'stamps' && 'active']}
             onclick={() => onToggleOpen('stamps')}
           >
-            <span class="tab-seal">朱</span> Cute Stamps &amp; Feelings
+            <span class="tab-kanji">朱</span> Medallions &amp; Seals
           </button>
           <button
             type="button"
             class={['box-tab', activeSection === 'artifacts' && 'active']}
             onclick={() => onToggleOpen('artifacts')}
           >
-            <span class="tab-seal">貼</span> Photo · Tanzaku · Brush · Voice
+            <span class="tab-kanji">貼</span> Photo · Tanzaku · Brush · Voice
           </button>
           <button
             type="button"
             class={['box-tab', activeSection === 'rituals' && 'active']}
             onclick={() => onToggleOpen('rituals')}
           >
-            <span class="tab-seal">印</span> Flap · Capsule · Burn
+            <span class="tab-kanji">印</span> Flap · Capsule · Burn
           </button>
         </div>
 
         <button type="button" class="lid-close" onclick={() => onToggleOpen()}>
-          Close Box ×
+          Close ×
         </button>
       </header>
 
-      {#if activeSection === 'stamps'}
-        <div class="shuniku-workspace">
-          <!-- Left: Illustrated Round Ceramic Shuniku Red Stamp-Paste Dish + Vitality Tea Drops -->
-          <div class="shuniku-well-col">
-            <div class={['shuniku-dish', dippingShuniku && 'dipping']} title="Shuniku Vermilion Stamp Paste">
-              <div class="shuniku-rim">
-                <div class="shuniku-paste">
-                  <span>朱肉</span>
+      <div class="shoji-body">
+        {#if activeSection === 'stamps'}
+          <div class="medallion-studio">
+            <!-- Left Column: Round Ceramic Shuniku Ink Dish + Carved Hanko Chops + Vitality Drops -->
+            <div class="shuniku-well-col">
+              <div class="shuniku-dish" bind:this={shunikuEl} title="Shuniku Vermilion Stamp Paste">
+                <div class="shuniku-rim">
+                  <div class="shuniku-paste">
+                    <span>朱肉</span>
+                  </div>
                 </div>
+                <small>Tap any medallion to dip &amp; stamp onto Washi</small>
               </div>
-              <small>Tap any block to dip &amp; stamp onto Washi</small>
-            </div>
 
-            <!-- Carved Hanko Chops -->
-            <div class="hanko-mini-rack">
-              {#each HANKO_PRESETS as preset (preset.glyph)}
-                <button
-                  type="button"
-                  class={['hanko-chip', entry.hanko_stamp?.glyph === preset.glyph && 'active']}
-                  onclick={() => stampHanko(preset.glyph, preset.caption)}
-                  title={`Stamp ${preset.caption}`}
-                >
-                  {preset.glyph}
-                </button>
-              {/each}
-            </div>
-
-            <div class="custom-hanko-row">
-              <input
-                type="text"
-                maxlength="2"
-                bind:value={customHanko}
-                placeholder="印"
-                class="kanji-in"
-                aria-label="Custom Hanko character"
-              />
-              <button
-                type="button"
-                class="washi-mini-btn"
-                onclick={() => {
-                  if (customHanko.trim()) {
-                    stampHanko(customHanko.trim(), 'Personal');
-                    customHanko = '';
-                  }
-                }}
-              >
-                Stamp Seal
-              </button>
-            </div>
-
-            <!-- Tappable Inkstone Drops for Energy & Calm (ZERO HTML sliders!) -->
-            <div class="vital-drops">
-              <div class="drop-row">
-                <span>Energy</span>
-                <div class="drops">
-                  {#each [1, 2, 3, 4, 5] as n (n)}
-                    <button
-                      type="button"
-                      class={['ink-drop', (entry.energy_level ?? 60) >= n * 20 && 'filled']}
-                      onclick={() => setVitalDrop('energy_level', n)}
-                      aria-label={`Set energy ${n * 20}%`}
-                    ></button>
-                  {/each}
-                </div>
-              </div>
-              <div class="drop-row">
-                <span>Calm</span>
-                <div class="drops">
-                  {#each [1, 2, 3, 4, 5] as n (n)}
-                    <button
-                      type="button"
-                      class={['ink-drop calm', (entry.calm_level ?? 60) >= n * 20 && 'filled']}
-                      onclick={() => setVitalDrop('calm_level', n)}
-                      aria-label={`Set calm ${n * 20}%`}
-                    ></button>
-                  {/each}
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <!-- Right: Wooden Rack of 8 Adorable Cute-Edo Woodblock Feeling Stamps -->
-          <div class="stamp-rack-col">
-            <div class="cute-stamp-grid">
-              {#each stampBlocks as block (block.item.emotion)}
-                <div class={['wood-stamp-block', block.activeEmo && 'stamped']}>
+              <div class="hanko-mini-rack">
+                {#each HANKO_PRESETS as preset (preset.glyph)}
                   <button
                     type="button"
-                    class="stamp-press-btn"
-                    onclick={() => toggleEmotionStamp(block.item.emotion)}
-                    aria-label={`${block.item.label} (${block.item.stampTitle})`}
+                    class={['hanko-chip', entry.hanko_stamp?.glyph === preset.glyph && 'active']}
+                    onclick={() => stampHanko(preset.glyph, preset.caption)}
+                    title={`Stamp ${preset.caption}`}
                   >
-                    <div class="stamp-art-wrap">
-                      <EdoStampArt stamp={block.item.stampId} size={52} />
-                    </div>
-                    <span class="stamp-name">{block.item.label}</span>
-                    <span class="stamp-kanji">{block.item.kanji}</span>
+                    {preset.glyph}
                   </button>
-                  {#if block.activeEmo}
-                    <div class="petal-meter" aria-label={`${block.item.label} weight`}>
-                      {#each [1, 2, 3, 4, 5] as p (p)}
-                        <button
-                          type="button"
-                          class={['petal-dot', intensityToPetals(block.activeEmo.intensity) >= p && 'lit']}
-                          onclick={() => setEmotionPetals(block.activeIdx, p)}
-                          title={`${p * 20}%`}
-                          aria-label={`${block.item.label} ${p * 20}%`}
-                        ></button>
-                      {/each}
-                    </div>
-                  {/if}
-                </div>
-              {/each}
-            </div>
+                {/each}
+              </div>
 
-            <div class="nuance-tag-row">
-              <div class="inline-field">
+              <div class="custom-hanko-row">
                 <input
                   type="text"
-                  bind:value={customEmotionLabel}
-                  placeholder="Stamp custom feeling nuance..."
-                  onkeydown={(e) => e.key === 'Enter' && addCustomNuance()}
+                  maxlength="2"
+                  bind:value={customHanko}
+                  placeholder="印"
+                  class="kanji-in"
+                  aria-label="Custom Hanko character"
                 />
-                <button type="button" class="washi-mini-btn" onclick={addCustomNuance}>+ Stamp</button>
-              </div>
-              <div class="inline-field">
-                <input
-                  type="text"
-                  bind:value={tagInput}
-                  placeholder="Add #tag..."
-                  onkeydown={(e) => e.key === 'Enter' && addTag()}
-                />
-                <button type="button" class="washi-mini-btn" onclick={addTag}>+ Tag</button>
-              </div>
-              {#if entry.tags.length > 0}
-                <div class="tags-strip">
-                  {#each entry.tags as tag (tag)}
-                    <button type="button" class="tag-slip" onclick={() => removeTag(tag)}>
-                      #{tag} ×
-                    </button>
-                  {/each}
-                </div>
-              {/if}
-            </div>
-          </div>
-        </div>
-      {:else if activeSection === 'artifacts'}
-        <div class="artifact-workspace">
-          <div class="artifact-bar">
-            <div class="sub-pills">
-              <button type="button" class={['sub-pill', artifactTab === 'photo' && 'active']} onclick={() => (artifactTab = 'photo')}>
-                Photo → ASCII Print
-              </button>
-              <button type="button" class={['sub-pill', artifactTab === 'fusen' && 'active']} onclick={() => (artifactTab = 'fusen')}>
-                Tanzaku Note Slip
-              </button>
-              <button type="button" class={['sub-pill', artifactTab === 'voice' && 'active']} onclick={() => (artifactTab = 'voice')}>
-                Voice Scroll
-              </button>
-              <button type="button" class={['sub-pill', artifactTab === 'doodle' && 'active']} onclick={() => (artifactTab = 'doodle')}>
-                Sumi Brush
-              </button>
-            </div>
-            <div class="side-choice">
-              <span>Place on:</span>
-              <button type="button" class={['washi-mini-btn', targetSide === 'left_day' && 'selected']} onclick={() => (targetSide = 'left_day')}>
-                Left (Day)
-              </button>
-              <button type="button" class={['washi-mini-btn', targetSide === 'right_truth' && 'selected']} onclick={() => (targetSide = 'right_truth')}>
-                Right (Truth)
-              </button>
-            </div>
-          </div>
-
-          {#if artifactTab === 'photo'}
-            <div class="photo-grid">
-              <div class="photo-left">
-                <input type="file" accept="image/png,image/jpeg,image/webp" onchange={handlePhotoFileChange} />
-                <input type="text" bind:value={photoCaption} placeholder="Washi Polaroid caption..." />
-                <select
-                  bind:value={photoStyle}
-                  onchange={() => {
-                    if (lastPhotoBytes) void runPhotoConversion(lastPhotoBytes);
+                <button
+                  type="button"
+                  class="shoji-mini-btn"
+                  onclick={() => {
+                    if (customHanko.trim()) {
+                      stampHanko(customHanko.trim(), 'Personal');
+                      customHanko = '';
+                    }
                   }}
                 >
-                  <option value="braille_ultra">Braille Ultra (8× Density)</option>
-                  <option value="woodblock_atkinson">Woodblock Atkinson Print</option>
-                  <option value="sumi_ink_dense">Dense Sumi Ink Ramp</option>
-                  <option value="floyd_steinberg_ink">Floyd-Steinberg Wash</option>
-                </select>
+                  Stamp Seal
+                </button>
+              </div>
+
+              <div class="vital-drops">
                 <div class="drop-row">
-                  <span>Ink Depth</span>
+                  <span>Energy</span>
                   <div class="drops">
                     {#each [1, 2, 3, 4, 5] as n (n)}
                       <button
                         type="button"
-                        class={['ink-drop', photoContrastLevel >= n && 'filled']}
-                        onclick={() => {
-                          photoContrastLevel = n;
-                          if (lastPhotoBytes) void runPhotoConversion(lastPhotoBytes);
-                        }}
-                        aria-label={`Ink depth ${n}`}
+                        class={['ink-drop', (entry.energy_level ?? 60) >= n * 20 && 'filled']}
+                        onclick={() => setVitalDrop('energy_level', n)}
+                        aria-label={`Set energy ${n * 20}%`}
                       ></button>
                     {/each}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  class="vermilion-stamp-btn"
-                  disabled={!photoPreviewText || photoConverting}
-                  onclick={() => void pastePhotoPolaroid()}
-                >
-                  {photoConverting ? 'Developing Ink...' : 'Tape ASCII Polaroid onto Page'}
-                </button>
+                <div class="drop-row">
+                  <span>Calm</span>
+                  <div class="drops">
+                    {#each [1, 2, 3, 4, 5] as n (n)}
+                      <button
+                        type="button"
+                        class={['ink-drop calm', (entry.calm_level ?? 60) >= n * 20 && 'filled']}
+                        onclick={() => setVitalDrop('calm_level', n)}
+                        aria-label={`Set calm ${n * 20}%`}
+                      ></button>
+                    {/each}
+                  </div>
+                </div>
               </div>
-              <pre class="ascii-paper-preview">{photoPreviewText || 'Choose any PNG / JPEG / WebP photo\nto etch into Sumi-ink ASCII art.'}</pre>
             </div>
-          {:else if artifactTab === 'fusen'}
-            <div class="fusen-grid">
-              <div class="swatch-row">
-                {#each ['blush', 'ochre', 'sage', 'indigo'] as color (color)}
-                  <button
-                    type="button"
-                    class={['tanzaku-swatch', color, fusenColor === color && 'selected']}
-                    onclick={() => (fusenColor = color as typeof fusenColor)}
-                  >
-                    {color}
-                  </button>
+
+            <!-- Right Column: 8 Curated Fine-Art Edo Ink-Wash Medallion Cards -->
+            <div class="medallion-rack-col">
+              <div class="medallion-grid">
+                {#each stampBlocks as block (block.item.emotion)}
+                  <div class={['medallion-card', block.activeEmo && 'stamped']}>
+                    <button
+                      type="button"
+                      class="medallion-btn"
+                      onclick={() => toggleEmotionStamp(block.item.emotion)}
+                      aria-label={`${block.item.label} (${block.item.artworkName})`}
+                    >
+                      <div class="medallion-thumb">
+                        <img src={block.item.medallionUrl} alt={block.item.artworkName} loading="eager" />
+                      </div>
+                      <div class="medallion-meta">
+                        <span class="m-label">{block.item.label}</span>
+                        <span class="m-sub">{block.item.kanji} · {block.item.artworkName}</span>
+                      </div>
+                    </button>
+                    {#if block.activeEmo}
+                      <div class="petal-meter" aria-label={`${block.item.label} weight`}>
+                        {#each [1, 2, 3, 4, 5] as p (p)}
+                          <button
+                            type="button"
+                            class={['petal-dot', intensityToPetals(block.activeEmo.intensity) >= p && 'lit']}
+                            onclick={() => setEmotionPetals(block.activeIdx, p)}
+                            title={`${p * 20}%`}
+                            aria-label={`${block.item.label} ${p * 20}%`}
+                          ></button>
+                        {/each}
+                      </div>
+                    {/if}
+                  </div>
                 {/each}
               </div>
-              <textarea
-                rows="3"
-                bind:value={fusenText}
-                placeholder="Write a margin thought, quote, or reminder..."
-              ></textarea>
-              <button type="button" class="vermilion-stamp-btn" onclick={() => void pinFusenSlip()}>
-                Pin Tanzaku Slip to Page
+
+              <div class="nuance-tag-row">
+                <div class="inline-field">
+                  <input
+                    type="text"
+                    bind:value={customEmotionLabel}
+                    placeholder="Stamp custom feeling nuance…"
+                    onkeydown={(e) => e.key === 'Enter' && addCustomNuance()}
+                  />
+                  <button type="button" class="shoji-mini-btn" onclick={addCustomNuance}>+ Stamp</button>
+                </div>
+                <div class="inline-field">
+                  <input
+                    type="text"
+                    bind:value={tagInput}
+                    placeholder="Add #tag…"
+                    onkeydown={(e) => e.key === 'Enter' && addTag()}
+                  />
+                  <button type="button" class="shoji-mini-btn" onclick={addTag}>+ Tag</button>
+                </div>
+                {#if entry.tags.length > 0}
+                  <div class="tags-strip">
+                    {#each entry.tags as tag (tag)}
+                      <button type="button" class="tag-slip" onclick={() => removeTag(tag)}>
+                        #{tag} ×
+                      </button>
+                    {/each}
+                  </div>
+                {/if}
+              </div>
+            </div>
+          </div>
+        {:else if activeSection === 'artifacts'}
+          <div class="artifact-workspace">
+            <div class="artifact-bar">
+              <div class="sub-pills">
+                <button type="button" class={['sub-pill', artifactTab === 'photo' && 'active']} onclick={() => (artifactTab = 'photo')}>
+                  Photo → ASCII Print
+                </button>
+                <button type="button" class={['sub-pill', artifactTab === 'fusen' && 'active']} onclick={() => (artifactTab = 'fusen')}>
+                  Tanzaku Note Slip
+                </button>
+                <button type="button" class={['sub-pill', artifactTab === 'voice' && 'active']} onclick={() => (artifactTab = 'voice')}>
+                  Voice Scroll
+                </button>
+                <button type="button" class={['sub-pill', artifactTab === 'doodle' && 'active']} onclick={() => (artifactTab = 'doodle')}>
+                  Sumi Brush
+                </button>
+              </div>
+              <div class="side-choice">
+                <span>Place on:</span>
+                <button type="button" class={['shoji-mini-btn', targetSide === 'left_day' && 'selected']} onclick={() => (targetSide = 'left_day')}>
+                  Left (Day)
+                </button>
+                <button type="button" class={['shoji-mini-btn', targetSide === 'right_truth' && 'selected']} onclick={() => (targetSide = 'right_truth')}>
+                  Right (Truth)
+                </button>
+              </div>
+            </div>
+
+            {#if artifactTab === 'photo'}
+              <div class="photo-grid">
+                <div class="photo-left">
+                  <input type="file" accept="image/png,image/jpeg,image/webp" onchange={handlePhotoFileChange} />
+                  <input type="text" bind:value={photoCaption} placeholder="Washi Polaroid caption…" />
+                  <select
+                    bind:value={photoStyle}
+                    onchange={() => {
+                      if (lastPhotoBytes) void runPhotoConversion(lastPhotoBytes);
+                    }}
+                  >
+                    <option value="braille_ultra">Braille Ultra (8× Density)</option>
+                    <option value="woodblock_atkinson">Woodblock Atkinson Print</option>
+                    <option value="sumi_ink_dense">Dense Sumi Ink Ramp</option>
+                    <option value="floyd_steinberg_ink">Floyd-Steinberg Wash</option>
+                  </select>
+                  <div class="drop-row">
+                    <span>Ink Depth</span>
+                    <div class="drops">
+                      {#each [1, 2, 3, 4, 5] as n (n)}
+                        <button
+                          type="button"
+                          class={['ink-drop', photoContrastLevel >= n && 'filled']}
+                          onclick={() => {
+                            photoContrastLevel = n;
+                            if (lastPhotoBytes) void runPhotoConversion(lastPhotoBytes);
+                          }}
+                          aria-label={`Ink depth ${n}`}
+                        ></button>
+                      {/each}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    class="accent-stamp-btn"
+                    disabled={!photoPreviewText || photoConverting}
+                    onclick={() => void pastePhotoPolaroid()}
+                  >
+                    {photoConverting ? 'Developing Ink…' : 'Tape ASCII Polaroid onto Page'}
+                  </button>
+                </div>
+                <pre class="ascii-paper-preview">{photoPreviewText || 'Choose any PNG / JPEG / WebP photo\nto etch into Sumi-ink ASCII art.'}</pre>
+              </div>
+            {:else if artifactTab === 'fusen'}
+              <div class="fusen-grid">
+                <div class="swatch-row">
+                  {#each ['blush', 'ochre', 'sage', 'indigo'] as color (color)}
+                    <button
+                      type="button"
+                      class={['tanzaku-swatch', color, fusenColor === color && 'selected']}
+                      onclick={() => (fusenColor = color as typeof fusenColor)}
+                    >
+                      {color}
+                    </button>
+                  {/each}
+                </div>
+                <textarea
+                  rows="3"
+                  bind:value={fusenText}
+                  placeholder="Write a margin thought, quote, or reminder..."
+                ></textarea>
+                <button type="button" class="accent-stamp-btn" onclick={() => void pinFusenSlip()}>
+                  Pin Tanzaku Slip to Page
+                </button>
+              </div>
+            {:else if artifactTab === 'voice'}
+              <div class="voice-grid">
+                <input type="text" bind:value={voiceTitle} placeholder="Title this voice reflection…" />
+                <div class="waveform-strip">{barsToAscii(voiceBars)} · {(voiceMs / 1000).toFixed(1)}s</div>
+                {#if !recordingVoice}
+                  <button type="button" class="accent-stamp-btn" onclick={() => void startVoiceRecording()}>
+                    ● Record Spoken Thought
+                  </button>
+                {:else}
+                  <button type="button" class="accent-stamp-btn" onclick={() => void stopAndSaveVoice()}>
+                    ■ Stop &amp; Paste Waveform
+                  </button>
+                {/if}
+              </div>
+            {:else}
+              <div class="brush-grid">
+                <div class="brush-bar">
+                  <input type="text" bind:value={doodleTitle} placeholder="Sketch title…" />
+                  <button type="button" class={['shoji-mini-btn', doodleInk === '#221c17' && 'selected']} onclick={() => (doodleInk = '#221c17')}>Sumi</button>
+                  <button type="button" class={['shoji-mini-btn', doodleInk === '#b53a2d' && 'selected']} onclick={() => (doodleInk = '#b53a2d')}>Cinnabar</button>
+                  <button type="button" class={['shoji-mini-btn', doodleInk === '#2e4c54' && 'selected']} onclick={() => (doodleInk = '#2e4c54')}>Aizome</button>
+                  <button type="button" class="shoji-mini-btn" onclick={clearDoodle}>Clear</button>
+                  <button type="button" class="accent-stamp-btn" onclick={() => void saveDoodleToPage()}>Paste Sketch</button>
+                </div>
+                <canvas
+                  bind:this={doodleCanvas}
+                  width="680"
+                  height="130"
+                  class="brush-washi-pad"
+                  onpointerdown={doodleDown}
+                  onpointermove={doodleMove}
+                  onpointerup={doodleUp}
+                  onpointerleave={doodleUp}
+                ></canvas>
+              </div>
+            {/if}
+          </div>
+        {:else}
+          <div class="ritual-workspace">
+            <div class="ritual-box">
+              <div class="ritual-head">
+                <strong>封 Folded Secret Flap</strong>
+                <HankoSeal glyph={entry.hanko_stamp?.glyph ?? '封'} size={34} />
+              </div>
+              <p>A hidden mulberry crease on the right page excluded from FTS5 search.</p>
+              <button type="button" class="shoji-mini-btn" onclick={toggleSecretFlap}>
+                {entry.sealed_flap !== null ? 'Remove Flap' : 'Add Folded Flap'}
               </button>
             </div>
-          {:else if artifactTab === 'voice'}
-            <div class="voice-grid">
-              <input type="text" bind:value={voiceTitle} placeholder="Title this voice reflection..." />
-              <div class="waveform-strip">{barsToAscii(voiceBars)} · {(voiceMs / 1000).toFixed(1)}s</div>
-              {#if !recordingVoice}
-                <button type="button" class="vermilion-stamp-btn" onclick={() => void startVoiceRecording()}>
-                  ● Record Spoken Thought
-                </button>
-              {:else}
-                <button type="button" class="vermilion-stamp-btn" onclick={() => void stopAndSaveVoice()}>
-                  ■ Stop &amp; Paste Waveform
-                </button>
-              {/if}
-            </div>
-          {:else}
-            <div class="brush-grid">
-              <div class="brush-bar">
-                <input type="text" bind:value={doodleTitle} placeholder="Sketch title..." />
-                <button type="button" class={['washi-mini-btn', doodleInk === '#221c17' && 'selected']} onclick={() => (doodleInk = '#221c17')}>Sumi</button>
-                <button type="button" class={['washi-mini-btn', doodleInk === '#b53a2d' && 'selected']} onclick={() => (doodleInk = '#b53a2d')}>Cinnabar</button>
-                <button type="button" class={['washi-mini-btn', doodleInk === '#2e4c54' && 'selected']} onclick={() => (doodleInk = '#2e4c54')}>Aizome</button>
-                <button type="button" class="washi-mini-btn" onclick={clearDoodle}>Clear</button>
-                <button type="button" class="vermilion-stamp-btn" onclick={() => void saveDoodleToPage()}>Paste Sketch</button>
+
+            <div class="ritual-box">
+              <strong>時 Time Capsule Lock</strong>
+              <p>Seal this spread closed until a future date arrives.</p>
+              <div class="inline-field">
+                <button type="button" class={['shoji-mini-btn', capsuleDays === 7 && 'selected']} onclick={() => (capsuleDays = 7)}>7d</button>
+                <button type="button" class={['shoji-mini-btn', capsuleDays === 30 && 'selected']} onclick={() => (capsuleDays = 30)}>30d</button>
+                <button type="button" class={['shoji-mini-btn', capsuleDays === 365 && 'selected']} onclick={() => (capsuleDays = 365)}>1y</button>
+                <button type="button" class="accent-stamp-btn" onclick={sealTimeCapsule}>Seal</button>
               </div>
-              <canvas
-                bind:this={doodleCanvas}
-                width="680"
-                height="135"
-                class="brush-washi-pad"
-                onpointerdown={doodleDown}
-                onpointermove={doodleMove}
-                onpointerup={doodleUp}
-                onpointerleave={doodleUp}
-              ></canvas>
             </div>
-          {/if}
-        </div>
-      {:else}
-        <div class="ritual-workspace">
-          <div class="ritual-box">
-            <div class="ritual-head">
-              <strong>封 Folded Secret Flap</strong>
-              <HankoSeal glyph={entry.hanko_stamp?.glyph ?? '封'} size={34} />
-            </div>
-            <p>A hidden mulberry crease on the right page excluded from FTS5 search.</p>
-            <button type="button" class="washi-mini-btn" onclick={toggleSecretFlap}>
-              {entry.sealed_flap !== null ? 'Remove Flap' : 'Add Folded Flap'}
-            </button>
-          </div>
 
-          <div class="ritual-box">
-            <strong>時 Time Capsule Lock</strong>
-            <p>Seal this spread closed until a future date arrives.</p>
-            <div class="inline-field">
-              <button type="button" class={['washi-mini-btn', capsuleDays === 7 && 'selected']} onclick={() => (capsuleDays = 7)}>7d</button>
-              <button type="button" class={['washi-mini-btn', capsuleDays === 30 && 'selected']} onclick={() => (capsuleDays = 30)}>30d</button>
-              <button type="button" class={['washi-mini-btn', capsuleDays === 365 && 'selected']} onclick={() => (capsuleDays = 365)}>1y</button>
-              <button type="button" class="vermilion-stamp-btn" onclick={sealTimeCapsule}>Seal</button>
+            <div class="ritual-box">
+              <strong>葉 Continuation Leaf</strong>
+              <p>Stitch an extra overflow sheet into this spread for longer days.</p>
+              <button type="button" class="shoji-mini-btn" onclick={appendContinuationLeaf}>
+                ＋ Stitch Leaf ({entry.extra_pages.length})
+              </button>
+            </div>
+
+            <div class="ritual-box burn">
+              <strong>火 Impermanence Burn</strong>
+              <p>Let this spread turn to ash with optional cryptographic wipe.</p>
+              <label class="wipe-toggle">
+                <input type="checkbox" bind:checked={burnHardWipe} />
+                <span>Hard wipe text</span>
+              </label>
+              <button
+                type="button"
+                class="accent-stamp-btn"
+                onclick={() => void onBurnEntry(entry.id, burnHardWipe)}
+              >
+                Burn Spread
+              </button>
             </div>
           </div>
-
-          <div class="ritual-box">
-            <strong>葉 Continuation Leaf</strong>
-            <p>Stitch an extra overflow sheet into this spread for longer days.</p>
-            <button type="button" class="washi-mini-btn" onclick={appendContinuationLeaf}>
-              ＋ Stitch Leaf ({entry.extra_pages.length})
-            </button>
-          </div>
-
-          <div class="ritual-box burn">
-            <strong>火 Impermanence Burn</strong>
-            <p>Let this spread turn to ash with optional cryptographic wipe.</p>
-            <label class="wipe-toggle">
-              <input type="checkbox" bind:checked={burnHardWipe} />
-              <span>Hard wipe text</span>
-            </label>
-            <button
-              type="button"
-              class="vermilion-stamp-btn"
-              onclick={() => void onBurnEntry(entry.id, burnHardWipe)}
-            >
-              Burn Spread
-            </button>
-          </div>
-        </div>
-      {/if}
+        {/if}
+      </div>
     </section>
   {/if}
 
-  <!-- Tiny Floating Paper & Bamboo Bookmark Charms Tucked Gently Beneath Book Edge (ZERO dark bar!) -->
-  <div class="floating-book-charms" role="toolbar" aria-label="Edo Stamp & Inkbox Charms">
+  <!-- Sleek Floating Shoji Action Bar (Shiori Sanctuary Craft!) -->
+  <div class="shoji-action-rail" role="toolbar" aria-label="Suzuribako Tools">
     <button
       type="button"
-      class={['charm-slip primary', isOpen && activeSection === 'stamps' && 'open']}
+      class={['rail-pill', isOpen && activeSection === 'stamps' && 'active']}
       onclick={() => onToggleOpen('stamps')}
+      {@attach magnetic(0.18)}
     >
-      <span class="charm-seal">朱</span> Stamps &amp; Feelings
+      <span class="pill-kanji">朱</span> Stamps &amp; Feelings
     </button>
     <button
       type="button"
-      class={['charm-slip', isOpen && activeSection === 'artifacts' && 'open']}
+      class={['rail-pill', isOpen && activeSection === 'artifacts' && 'active']}
       onclick={() => onToggleOpen('artifacts')}
+      {@attach magnetic(0.18)}
     >
-      <span class="charm-seal">貼</span> Photo · Slip · Brush
+      <span class="pill-kanji">貼</span> Photo · Slip · Brush
     </button>
     <button
       type="button"
-      class={['charm-slip', isOpen && activeSection === 'rituals' && 'open']}
+      class={['rail-pill', isOpen && activeSection === 'rituals' && 'active']}
       onclick={() => onToggleOpen('rituals')}
+      {@attach magnetic(0.18)}
     >
-      <span class="charm-seal">印</span> Flap · Burn
+      <span class="pill-kanji">印</span> Flap · Burn
     </button>
 
-    <div class="ascii-charm-group" role="group" aria-label="ASCII Render Mode">
+    <div class="rail-sep" aria-hidden="true"></div>
+
+    <div class="ascii-pill-group" role="group" aria-label="ASCII Render Mode">
       <button type="button" class={['ink-mode-btn', asciiMode === 'braille' && 'active']} onclick={() => onChangeAsciiMode('braille')}>
         Braille 8×
       </button>
@@ -781,15 +761,6 @@
         漢字 Wash
       </button>
     </div>
-
-    <button
-      type="button"
-      class="charm-slip sound"
-      onclick={toggleSound}
-      title={muted ? 'Unmute Edo paper & stamp sounds' : 'Mute sounds'}
-    >
-      {muted ? '♪ Off' : '♪'}
-    </button>
   </div>
 </div>
 
@@ -800,108 +771,101 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 6px;
     z-index: 35;
   }
 
-  /* Floating Paper Bookmark Charms — Warm Cream Washi & Bamboo Trim (ZERO dark rectangle!) */
-  .floating-book-charms {
+  .shoji-action-rail {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    flex-wrap: wrap;
-    justify-content: center;
-    padding: 3px 6px;
+    padding: 5px 8px;
+    border-radius: 13px;
+    background: var(--shoji-bg);
+    border: 1px solid var(--shoji-border);
+    box-shadow:
+      0 10px 26px rgba(0, 0, 0, 0.34),
+      inset 0 1px 0 rgba(255, 248, 232, 0.08);
   }
 
-  .charm-slip {
-    background-color: #f5ede0;
-    background-image: url('/assets/materials/edo_washi_page.jpg');
-    background-size: cover;
-    border: 1px solid rgba(58, 44, 30, 0.42);
-    color: #241c16;
-    font-family: var(--font-serif);
-    font-size: 0.75rem;
-    padding: 4px 11px;
-    border-radius: 3px;
+  .rail-pill {
+    background: transparent;
+    border: 1px solid transparent;
+    color: var(--text-light-muted);
+    font-family: var(--font-sans);
+    font-size: 12px;
+    font-weight: 500;
+    padding: 5px 11px;
+    border-radius: 9px;
     cursor: pointer;
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    box-shadow: 0 4px 12px rgba(24, 16, 10, 0.2);
-    transition: transform 0.16s cubic-bezier(0.22, 0.85, 0.28, 1), border-color 0.16s ease;
+    transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
   }
 
-  .charm-slip:hover,
-  .charm-slip.open {
-    transform: translate3d(0, -2px, 0);
-    border-color: #b53a2d;
+  .rail-pill:hover,
+  .rail-pill.active {
+    background: var(--accent-soft);
+    border-color: var(--accent-glow);
+    color: var(--text-light);
   }
 
-  .charm-slip.open {
-    background: #fcf4e6;
-    box-shadow: 0 5px 14px rgba(181, 58, 45, 0.22);
+  .pill-kanji {
+    font-family: var(--font-display);
+    color: var(--accent-2);
+    font-size: 12px;
   }
 
-  .charm-seal {
-    display: inline-grid;
-    place-items: center;
-    width: 17px;
-    height: 17px;
-    background: #b53a2d;
-    color: #fff6ea;
-    font-size: 0.68rem;
-    border-radius: 2px;
+  .rail-sep {
+    width: 1px;
+    height: 18px;
+    background: var(--shoji-border);
+    margin: 0 2px;
   }
 
-  .ascii-charm-group {
+  .ascii-pill-group {
     display: inline-flex;
-    background: #f5ede0;
-    border: 1px solid rgba(58, 44, 30, 0.4);
-    border-radius: 3px;
-    overflow: hidden;
-    box-shadow: 0 4px 12px rgba(24, 16, 10, 0.18);
+    background: rgba(8, 10, 11, 0.48);
+    border: 1px solid var(--shoji-border);
+    border-radius: 9px;
+    padding: 2px;
+    gap: 2px;
   }
 
   .ink-mode-btn {
     border: none;
     background: transparent;
-    color: #5c4d3e;
+    color: var(--text-light-muted);
     font-family: var(--font-mono);
-    font-size: 0.66rem;
-    padding: 5px 8px;
+    font-size: 10.5px;
+    padding: 4px 8px;
+    border-radius: 7px;
     cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease;
   }
 
   .ink-mode-btn.active {
-    background: #2e4c54;
-    color: #f8f2e4;
+    background: var(--accent-soft);
+    color: var(--accent-2);
   }
 
-  /* Painted Wooden Edo Suzuribako Box (Warm Cedar Rim + Cream Washi Lining — NOT a dark SaaS panel!) */
-  .wooden-suzuribako {
+  /* Shiori-Style Translucent Shoji Suzuribako Drawer */
+  .shoji-suzuribako {
     position: absolute;
-    bottom: 38px;
-    width: min(940px, 95%);
-    background-color: #f4ead6;
-    background-image:
-      linear-gradient(180deg, rgba(255, 252, 244, 0.45), rgba(226, 210, 180, 0.25)),
-      url('/assets/materials/edo_washi_page.jpg');
-    background-size: cover;
-    border: 4px solid #7a4b2a;
-    outline: 1.5px solid #c99e56;
-    outline-offset: -7px;
-    border-radius: 6px;
-    padding: 14px 18px 14px;
-    color: #241c16;
+    bottom: 48px;
+    width: min(960px, 96%);
+    border-radius: 16px;
+    background: var(--shoji-bg);
+    border: 1px solid color-mix(in srgb, var(--accent-2) 28%, var(--shoji-border));
     box-shadow:
-      0 22px 44px rgba(18, 12, 8, 0.36),
-      inset 0 0 18px rgba(112, 78, 42, 0.14);
-    animation: boxSlideUp 0.2s cubic-bezier(0.22, 0.85, 0.28, 1);
+      0 24px 56px rgba(0, 0, 0, 0.56),
+      inset 0 1px 0 rgba(255, 248, 232, 0.1);
+    overflow: hidden;
+    animation: shojiRise 0.22s var(--ease);
     will-change: transform, opacity;
   }
 
-  @keyframes boxSlideUp {
+  @keyframes shojiRise {
     from {
       opacity: 0;
       transform: translate3d(0, 12px, 0);
@@ -912,29 +876,28 @@
     }
   }
 
-  .box-lid-rim {
+  .shoji-ribbon {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    padding-bottom: 9px;
-    margin-bottom: 10px;
-    border-bottom: 1.5px solid rgba(122, 75, 42, 0.28);
+    padding: 8px 14px;
+    background: var(--shoji-ribbon);
+    border-bottom: 1px solid var(--shoji-border);
   }
 
   .box-tabs {
     display: flex;
     gap: 6px;
-    flex-wrap: wrap;
   }
 
   .box-tab {
-    background: rgba(255, 250, 240, 0.65);
-    border: 1px solid rgba(102, 74, 46, 0.3);
-    color: #4d3d2e;
-    font-family: var(--font-serif);
-    font-size: 0.76rem;
-    padding: 4px 10px;
-    border-radius: 3px;
+    background: transparent;
+    border: 1px solid transparent;
+    color: var(--text-light-muted);
+    font-family: var(--font-sans);
+    font-size: 12px;
+    padding: 5px 10px;
+    border-radius: 8px;
     cursor: pointer;
     display: inline-flex;
     align-items: center;
@@ -942,30 +905,39 @@
   }
 
   .box-tab.active {
-    background: #fffaf0;
-    color: #221a14;
-    border-color: #b53a2d;
-    font-weight: 700;
+    background: var(--accent-soft);
+    border-color: var(--accent-glow);
+    color: var(--text-light);
   }
 
-  .tab-seal {
-    color: #b53a2d;
-    font-weight: 700;
+  .tab-kanji {
+    font-family: var(--font-display);
+    color: var(--accent-2);
   }
 
   .lid-close {
     background: transparent;
-    border: 1px solid rgba(90, 68, 46, 0.34);
-    color: #544332;
-    font-size: 0.72rem;
-    padding: 3px 9px;
-    border-radius: 3px;
+    border: 1px solid var(--shoji-border);
+    color: var(--text-light-muted);
+    font-size: 11.5px;
+    padding: 4px 10px;
+    border-radius: 8px;
     cursor: pointer;
   }
 
-  .shuniku-workspace {
+  .lid-close:hover {
+    color: var(--text-light);
+    border-color: var(--accent-glow);
+  }
+
+  .shoji-body {
+    padding: 14px 16px;
+    color: var(--text-light);
+  }
+
+  .medallion-studio {
     display: grid;
-    grid-template-columns: 208px 1fr;
+    grid-template-columns: 204px 1fr;
     gap: 16px;
     align-items: start;
   }
@@ -975,74 +947,69 @@
     flex-direction: column;
     align-items: center;
     gap: 8px;
-    padding-right: 12px;
-    border-right: 1px dashed rgba(108, 82, 54, 0.3);
+    padding-right: 14px;
+    border-right: 1px solid var(--shoji-border);
   }
 
-  /* Illustrated Round Ceramic Shuniku Red Stamp-Paste Dish (Inspired by Ref #2 & #10) */
   .shuniku-dish {
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 4px;
+    gap: 5px;
     text-align: center;
   }
 
   .shuniku-rim {
-    width: 72px;
-    height: 72px;
+    width: 68px;
+    height: 68px;
     border-radius: 50%;
-    padding: 6px;
-    background: radial-gradient(circle at 35% 30%, #fcf8ef, #dfd3bc 75%, #b5a384);
-    border: 2px solid #594430;
-    box-shadow: 0 5px 12px rgba(26, 18, 10, 0.22);
-    transition: transform 0.16s cubic-bezier(0.22, 0.85, 0.28, 1);
-  }
-
-  .shuniku-dish.dipping .shuniku-rim {
-    transform: scale(0.92);
+    padding: 5px;
+    background: radial-gradient(circle at 35% 30%, #f5efe3, #cbbfa8 76%, #8e8068);
+    border: 1.5px solid rgba(255, 248, 232, 0.35);
+    box-shadow: 0 8px 18px rgba(0, 0, 0, 0.42);
   }
 
   .shuniku-paste {
     width: 100%;
     height: 100%;
     border-radius: 50%;
-    background: radial-gradient(circle at 38% 34%, #dc5546, #b53327 65%, #841f17);
+    background: radial-gradient(circle at 38% 34%, #e05647, #b53327 65%, #7e1c14);
     display: grid;
     place-items: center;
-    color: rgba(255, 236, 224, 0.88);
-    font-size: 0.72rem;
-    letter-spacing: 0.08em;
-    box-shadow: inset 0 2px 6px rgba(56, 8, 4, 0.45);
+    color: rgba(255, 240, 228, 0.92);
+    font-family: var(--font-display);
+    font-size: 12px;
+    box-shadow: inset 0 2px 6px rgba(45, 6, 4, 0.5);
   }
 
   .shuniku-dish small {
-    font-size: 0.65rem;
-    color: #6b5845;
-    line-height: 1.25;
+    font-size: 11px;
+    color: var(--text-light-muted);
+    line-height: 1.3;
   }
 
   .hanko-mini-rack {
     display: grid;
     grid-template-columns: repeat(4, 1fr);
-    gap: 4px;
+    gap: 5px;
     width: 100%;
   }
 
   .hanko-chip {
-    background: #fff9ee;
-    border: 1.4px solid rgba(181, 58, 45, 0.45);
-    color: #a83226;
-    font-family: var(--font-serif);
-    font-weight: 700;
-    font-size: 0.86rem;
+    background: rgba(255, 248, 232, 0.06);
+    border: 1px solid rgba(224, 98, 86, 0.42);
+    color: #f08a7e;
+    font-family: var(--font-display);
+    font-size: 14px;
     padding: 3px 0;
-    border-radius: 2px;
+    border-radius: 6px;
     cursor: pointer;
+    transition: background 0.14s ease, color 0.14s ease;
   }
 
-  .hanko-chip.active {
-    background: #b53a2d;
+  .hanko-chip.active,
+  .hanko-chip:hover {
+    background: #b8382c;
     color: #fff6ea;
   }
 
@@ -1061,17 +1028,17 @@
     width: 100%;
     display: flex;
     flex-direction: column;
-    gap: 5px;
-    padding-top: 4px;
-    border-top: 1px solid rgba(102, 76, 48, 0.18);
+    gap: 6px;
+    padding-top: 6px;
+    border-top: 1px solid var(--shoji-border);
   }
 
   .drop-row {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    font-size: 0.7rem;
-    color: #5c4a38;
+    font-size: 11.5px;
+    color: var(--text-light-muted);
   }
 
   .drops {
@@ -1083,97 +1050,116 @@
     width: 13px;
     height: 13px;
     border-radius: 50%;
-    border: 1.4px solid #8a6a4a;
+    border: 1.4px solid var(--shoji-border-strong);
     background: transparent;
-    cursor: pointer;
     padding: 0;
-    transition: transform 0.12s ease, background 0.12s ease;
+    cursor: pointer;
+    transition: transform 0.14s ease, background 0.14s ease;
   }
 
   .ink-drop.filled {
-    background: #b53a2d;
-    border-color: #8f261b;
+    background: var(--accent-2);
+    border-color: var(--accent-2);
   }
 
   .ink-drop.calm.filled {
-    background: #355863;
-    border-color: #243f47;
+    background: var(--accent);
+    border-color: var(--accent);
   }
 
   .ink-drop:hover {
-    transform: scale(1.16);
+    transform: scale(1.18);
   }
 
-  /* 8 Cute-Edo Wooden Stamp Blocks */
-  .stamp-rack-col {
+  /* 8 Curated Fine-Art Edo Medallion Cards (Shiori Gallery Aesthetic!) */
+  .medallion-rack-col {
     display: flex;
     flex-direction: column;
-    gap: 9px;
+    gap: 10px;
   }
 
-  .cute-stamp-grid {
+  .medallion-grid {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 8px;
   }
 
-  .wood-stamp-block {
-    background: #fcf7ec;
-    border: 1.5px solid rgba(98, 74, 48, 0.34);
-    border-bottom: 3px solid #967450;
-    border-radius: 4px;
-    padding: 5px 6px;
+  .medallion-card {
+    background: rgba(255, 248, 232, 0.04);
+    border: 1px solid var(--shoji-border);
+    border-radius: 11px;
+    padding: 6px;
     display: flex;
     flex-direction: column;
-    align-items: center;
-    gap: 3px;
-    transition: transform 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+    gap: 5px;
+    transition: border-color 0.18s ease, transform 0.18s var(--ease), background 0.18s ease;
   }
 
-  .wood-stamp-block:hover {
+  .medallion-card:hover {
     transform: translate3d(0, -2px, 0);
-    border-color: #b53a2d;
+    border-color: var(--accent-glow);
   }
 
-  .wood-stamp-block.stamped {
-    background: #fff5e9;
-    border-color: #b53a2d;
-    box-shadow: 0 3px 10px rgba(181, 58, 45, 0.18);
+  .medallion-card.stamped {
+    background: var(--accent-soft);
+    border-color: var(--accent-2);
   }
 
-  .stamp-press-btn {
+  .medallion-btn {
     appearance: none;
     background: none;
     border: none;
     padding: 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    text-align: left;
+    cursor: pointer;
+    color: var(--text-light);
+  }
+
+  .medallion-thumb {
+    width: 48px;
+    height: 48px;
+    border-radius: 7px;
+    overflow: hidden;
+    flex-shrink: 0;
+    border: 1px solid rgba(255, 248, 232, 0.22);
+  }
+
+  .medallion-thumb img {
+    display: block;
     width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .medallion-meta {
     display: flex;
     flex-direction: column;
-    align-items: center;
-    gap: 1px;
-    cursor: pointer;
-    color: #241c16;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .m-label {
     font-family: var(--font-serif);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-light);
   }
 
-  .stamp-art-wrap {
-    mix-blend-mode: multiply;
-  }
-
-  .stamp-name {
-    font-size: 0.71rem;
-    font-weight: 700;
-  }
-
-  .stamp-kanji {
-    font-size: 0.62rem;
-    color: #9e3428;
+  .m-sub {
+    font-size: 10px;
+    color: var(--text-light-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .petal-meter {
     display: flex;
     gap: 4px;
-    padding-top: 2px;
+    padding-left: 2px;
   }
 
   .petal-dot {
@@ -1181,14 +1167,14 @@
     height: 9px;
     border-radius: 50% 50% 50% 0;
     transform: rotate(-45deg);
-    border: 1px solid #b53a2d;
+    border: 1px solid var(--accent-2);
     background: transparent;
     padding: 0;
     cursor: pointer;
   }
 
   .petal-dot.lit {
-    background: #b53a2d;
+    background: var(--accent-2);
   }
 
   .nuance-tag-row {
@@ -1200,93 +1186,89 @@
 
   .inline-field {
     display: flex;
-    gap: 5px;
+    gap: 6px;
     align-items: center;
     flex: 1;
-    min-width: 190px;
+    min-width: 185px;
   }
 
-  .wooden-suzuribako input[type='text'],
-  .wooden-suzuribako textarea,
-  .wooden-suzuribako select {
+  .shoji-suzuribako input[type='text'],
+  .shoji-suzuribako textarea,
+  .shoji-suzuribako select {
     flex: 1;
-    background: rgba(255, 252, 245, 0.85);
-    border: 1px solid rgba(98, 74, 48, 0.36);
-    color: #221b15;
-    padding: 5px 8px;
+    background: rgba(10, 12, 14, 0.56);
+    border: 1px solid var(--shoji-border);
+    color: var(--text-light);
+    padding: 6px 9px;
     font-family: var(--font-serif);
-    font-size: 0.76rem;
-    border-radius: 3px;
+    font-size: 12px;
+    border-radius: 8px;
     user-select: text;
   }
 
-  .wooden-suzuribako input[type='file'] {
-    font-family: var(--font-serif);
-    font-size: 0.72rem;
-    color: #4d3e30;
+  .shoji-suzuribako input[type='file'] {
+    font-size: 11.5px;
+    color: var(--text-light-muted);
   }
 
-  .wooden-suzuribako input[type='file']::file-selector-button {
-    background: #efe3cc;
-    border: 1px solid rgba(98, 74, 48, 0.44);
-    color: #261d16;
+  .shoji-suzuribako input[type='file']::file-selector-button {
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-glow);
+    color: var(--text-light);
     padding: 4px 10px;
     margin-right: 8px;
-    border-radius: 3px;
-    font-family: var(--font-serif);
-    font-size: 0.72rem;
+    border-radius: 7px;
     cursor: pointer;
   }
 
-  .washi-mini-btn {
-    background: #efe4ce;
-    border: 1px solid rgba(96, 72, 46, 0.42);
-    color: #2a2018;
-    padding: 4px 10px;
-    border-radius: 3px;
-    font-family: var(--font-serif);
-    font-size: 0.72rem;
+  .shoji-mini-btn {
+    background: rgba(255, 248, 232, 0.08);
+    border: 1px solid var(--shoji-border);
+    color: var(--text-light);
+    padding: 5px 10px;
+    border-radius: 8px;
+    font-size: 11.5px;
     cursor: pointer;
     white-space: nowrap;
   }
 
-  .washi-mini-btn.selected {
-    background: #2e4c54;
-    color: #faf3e5;
-    border-color: #233b42;
+  .shoji-mini-btn.selected,
+  .shoji-mini-btn:hover {
+    background: var(--accent-soft);
+    border-color: var(--accent-glow);
   }
 
-  .vermilion-stamp-btn {
-    background: #b53a2d;
-    border: 1px solid #8a261c;
-    color: #fff8ee;
-    padding: 5px 12px;
-    border-radius: 3px;
-    font-family: var(--font-serif);
-    font-size: 0.74rem;
+  .accent-stamp-btn {
+    background: linear-gradient(120deg, var(--accent), var(--accent-2));
+    border: none;
+    color: #141210;
+    font-weight: 600;
+    padding: 6px 14px;
+    border-radius: 8px;
+    font-size: 12px;
     cursor: pointer;
     white-space: nowrap;
   }
 
-  .vermilion-stamp-btn:disabled {
-    opacity: 0.45;
+  .accent-stamp-btn:disabled {
+    opacity: 0.42;
     cursor: default;
   }
 
   .tags-strip {
     display: flex;
-    gap: 4px;
+    gap: 5px;
     flex-wrap: wrap;
   }
 
   .tag-slip {
-    background: #ebe0ca;
-    border: 1px solid rgba(96, 74, 52, 0.34);
-    color: #4d3e30;
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-glow);
+    color: var(--accent-2);
     font-family: var(--font-mono);
-    font-size: 0.64rem;
-    padding: 2px 7px;
-    border-radius: 2px;
+    font-size: 10.5px;
+    padding: 2px 8px;
+    border-radius: 99px;
     cursor: pointer;
   }
 
@@ -1309,24 +1291,23 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    font-size: 0.72rem;
+    font-size: 12px;
   }
 
   .sub-pill {
-    background: rgba(255, 250, 240, 0.6);
-    border: 1px solid rgba(96, 72, 46, 0.32);
-    color: #4f3f30;
+    background: transparent;
+    border: 1px solid var(--shoji-border);
+    color: var(--text-light-muted);
     padding: 4px 10px;
-    border-radius: 3px;
-    font-family: var(--font-serif);
-    font-size: 0.73rem;
+    border-radius: 8px;
+    font-size: 12px;
     cursor: pointer;
   }
 
   .sub-pill.active {
-    background: #b53a2d;
-    color: #fff8ee;
-    border-color: #932a1f;
+    background: var(--accent-soft);
+    border-color: var(--accent-glow);
+    color: var(--text-light);
   }
 
   .photo-grid {
@@ -1346,11 +1327,11 @@
 
   .ascii-paper-preview {
     margin: 0;
-    height: 162px;
+    height: 156px;
     overflow: auto;
     padding: 9px;
-    background: #fbf6eb;
-    border: 1.5px solid #2b221b;
+    background: #f5ede0;
+    border-radius: 8px;
     color: #221c17;
     font-family: var(--font-mono);
     font-size: 0.56rem;
@@ -1364,9 +1345,9 @@
 
   .tanzaku-swatch {
     padding: 4px 11px;
-    border-radius: 2px;
-    border: 1px solid rgba(54, 42, 30, 0.35);
-    font-size: 0.71rem;
+    border-radius: 6px;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    font-size: 11.5px;
     text-transform: capitalize;
     cursor: pointer;
     color: #241c16;
@@ -1376,15 +1357,16 @@
   .tanzaku-swatch.ochre { background: #f0ddb5; }
   .tanzaku-swatch.sage { background: #d6e2cd; }
   .tanzaku-swatch.indigo { background: #d3dde8; }
-  .tanzaku-swatch.selected { outline: 2px solid #b53a2d; }
+  .tanzaku-swatch.selected { outline: 2px solid var(--accent-2); }
 
   .waveform-strip {
     font-family: var(--font-mono);
     font-size: 1.2rem;
     letter-spacing: 0.12em;
-    color: #b53a2d;
-    background: #fbf6eb;
-    border: 1px solid rgba(96, 72, 46, 0.35);
+    color: var(--accent-2);
+    background: rgba(10, 12, 14, 0.5);
+    border: 1px solid var(--shoji-border);
+    border-radius: 8px;
     padding: 10px;
     text-align: center;
   }
@@ -1398,9 +1380,9 @@
 
   .brush-washi-pad {
     width: 100%;
-    height: 128px;
-    background: #fbf6eb;
-    border: 1.5px solid #2b221b;
+    height: 122px;
+    background: #f5ede0;
+    border-radius: 8px;
     cursor: crosshair;
   }
 
@@ -1411,10 +1393,10 @@
   }
 
   .ritual-box {
-    background: rgba(255, 251, 242, 0.72);
-    border: 1px solid rgba(102, 76, 48, 0.32);
-    border-radius: 4px;
-    padding: 10px 11px;
+    background: rgba(255, 248, 232, 0.04);
+    border: 1px solid var(--shoji-border);
+    border-radius: 11px;
+    padding: 10px 12px;
     display: flex;
     flex-direction: column;
     justify-content: space-between;
@@ -1422,7 +1404,7 @@
   }
 
   .ritual-box.burn {
-    border-color: rgba(181, 58, 45, 0.5);
+    border-color: rgba(212, 82, 72, 0.45);
   }
 
   .ritual-head {
@@ -1433,16 +1415,17 @@
 
   .ritual-box p {
     margin: 0;
-    font-size: 0.71rem;
-    color: #5c4c3b;
-    line-height: 1.38;
+    font-size: 11.5px;
+    color: var(--text-light-muted);
+    line-height: 1.4;
   }
 
   .wipe-toggle {
     display: flex;
     align-items: center;
-    gap: 5px;
-    font-size: 0.7rem;
-    accent-color: #b53a2d;
+    gap: 6px;
+    font-size: 11px;
+    color: var(--text-light-muted);
+    accent-color: var(--accent);
   }
 </style>

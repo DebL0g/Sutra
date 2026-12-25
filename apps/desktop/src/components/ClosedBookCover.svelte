@@ -1,8 +1,8 @@
 <script lang="ts">
   import type { Book, SumiSceneKind } from '../lib/bridge';
-  import { closeWindow, minimizeWindow, startDragWindow } from '../lib/bridge';
   import { playClaspSound } from '../lib/edoAudio';
   import type { AsciiRenderMode } from '../lib/gpuAsciiEngine';
+  import { magnetic, velocityTilt } from '../lib/sutraMotion';
   import { BOOK_THEMES, COVER_FABRICS, SCENE_CATALOG } from '../lib/themes';
   import HankoSeal from './HankoSeal.svelte';
   import SumiAsciiCanvas from './SumiAsciiCanvas.svelte';
@@ -42,115 +42,54 @@
       onOpen();
       setTimeout(() => {
         unclasping = false;
-      }, 620);
-    }, 130);
-  }
-
-  function handleDrag(e: PointerEvent) {
-    if (e.button !== 0) return;
-    const target = e.target as HTMLElement | null;
-    if (target?.closest('button')) return;
-    void startDragWindow();
+      }, 540);
+    }, 110);
   }
 </script>
 
-<!-- Pure Book-Only Floating Stage (Zero square app chrome!) -->
-<div class="floating-book-stage" role="presentation" onpointerdown={handleDrag}>
-  <div class={['wahon-volume', opening && 'opening']}>
-    <!-- Protruding Top Paper Bookmark Slip to jump to the Edo Shodana Bookshelf -->
-    <button
-      type="button"
-      class="top-shelf-slip"
-      onclick={onOpenShelf}
-      aria-label="Library Shelf"
-      title="Open Edo Shodana Bookshelf"
-    >
-      <span class="slip-kanji">書架</span>
-      <span class="slip-text">Shelf</span>
-    </button>
-
-    <!-- Discreet Edo lacquer window controls tucked onto the upper-right book rim -->
-    <div class="rim-controls" aria-label="Window controls">
-      <button
-        type="button"
-        class="rim-dot drag"
-        onpointerdown={(e) => {
-          e.stopPropagation();
-          void startDragWindow();
-        }}
-        title="Drag book across desktop"
-        aria-label="Drag book"
-      >
-        ✥
-      </button>
-      <button
-        type="button"
-        class="rim-dot"
-        onclick={() => void minimizeWindow()}
-        title="Minimize book"
-        aria-label="Minimize"
-      >
-        −
-      </button>
-      <button
-        type="button"
-        class="rim-dot close"
-        onclick={() => void closeWindow()}
-        title="Close SUTRA"
-        aria-label="Close"
-      >
-        ×
-      </button>
-    </div>
-
-    <!-- Authentic Multi-Leaf Fanned Fukurotoji Paper Stack (Right & Bottom Fore-Edges) -->
+<div class="cover-sanctuary-stage">
+  <div class={['wahon-volume', opening && 'opening']} {@attach velocityTilt(5)}>
+    <!-- Folded Fukurotoji Multi-Leaf Fore-Edge Stack -->
     <div class="fukurotoji-edge-right" aria-hidden="true"></div>
     <div class="fukurotoji-edge-bottom" aria-hidden="true"></div>
 
-    <!-- Sunlit Cream Kozo Washi Endpaper revealed cleanly as the front cover unfolds in 3D -->
+    <!-- Sunlit Cream Kozo Washi Endpaper revealed cleanly as cover unfolds in 3D -->
     <div
       class="washi-endpaper"
       style="background-color: {palette.paperBase}; color: {palette.inkPrimary};"
       aria-hidden="true"
     >
       <div class="endpaper-frame">
-        <HankoSeal glyph={book.seal_inscription} size={58} title="Endpaper Seal" />
-        <span class="endpaper-whisper">सूत्र · Unfolding Washi</span>
+        <HankoSeal glyph={book.seal_inscription} size={56} title="Endpaper Seal" />
+        <span class="endpaper-whisper">सूत्र · Unfolding Washi…</span>
       </div>
     </div>
 
-    <!-- Authentic Antique Edo Wahon Front Cover (Inspired by Ref #5 & #6) -->
+    <!-- Authentic Antique Edo Wahon Front Cover -->
     <article
       class={['wahon-cover', opening && 'opening', fabric.lightCover && 'light-cover']}
       style="
         --cover-tex: url('{fabric.textureUrl}');
         --cover-tint: {fabric.tintOverlay};
         --cover-base: {fabric.base};
-        --thread-color: {fabric.stitch};
       "
       aria-label="SUTRA Journal Cover"
     >
-      <!-- Delicate Authentic Thin-Thread Yotsume-toji Stab Stitching Along Left Spine (like Ref #6!) -->
-      <svg class="delicate-yotsume" viewBox="0 0 46 640" preserveAspectRatio="none" aria-hidden="true">
-        <!-- Subtle vertical folded hinge crease -->
-        <line x1="36" y1="0" x2="36" y2="640" stroke="rgba(16, 12, 8, 0.28)" stroke-width="1.4" />
-        <line x1="37.5" y1="0" x2="37.5" y2="640" stroke="rgba(255, 250, 238, 0.16)" stroke-width="0.9" />
-        <!-- Crisp delicate vertical sewing thread line -->
-        <line x1="25" y1="18" x2="25" y2="622" stroke={fabric.stitch} stroke-width="2.1" opacity="0.92" />
-        <!-- Top & bottom corner-wrapped silk stitches -->
-        <line x1="0" y1="18" x2="26" y2="18" stroke={fabric.stitch} stroke-width="2.1" opacity="0.92" />
-        <line x1="0" y1="622" x2="26" y2="622" stroke={fabric.stitch} stroke-width="2.1" opacity="0.92" />
-        <!-- Four authentic needle-hole stab ties wrapping tightly around the left edge -->
-        {#each [128, 256, 384, 512] as y (y)}
-          <line x1="0" y1={y + 1.4} x2="25" y2={y + 1.4} stroke="rgba(12, 8, 5, 0.42)" stroke-width="2.4" />
-          <line x1="0" y1={y} x2="25.5" y2={y} stroke={fabric.stitch} stroke-width="2.2" stroke-linecap="round" />
-          <circle cx="25" cy={y} r="2.2" fill="#18120d" />
+      <!-- Authentic Delicate Thin-Thread Yotsume-toji Spine Stitching -->
+      <svg class="delicate-yotsume" viewBox="0 0 44 620" preserveAspectRatio="none" aria-hidden="true">
+        <line x1="35" y1="0" x2="35" y2="620" stroke="rgba(14, 10, 8, 0.28)" stroke-width="1.4" />
+        <line x1="36.5" y1="0" x2="36.5" y2="620" stroke="rgba(255, 250, 238, 0.14)" stroke-width="0.9" />
+        <line x1="24" y1="18" x2="24" y2="602" stroke={fabric.stitch} stroke-width="2" opacity="0.9" />
+        <line x1="0" y1="18" x2="25" y2="18" stroke={fabric.stitch} stroke-width="2" opacity="0.9" />
+        <line x1="0" y1="602" x2="25" y2="602" stroke={fabric.stitch} stroke-width="2" opacity="0.9" />
+        {#each [124, 248, 372, 496] as y (y)}
+          <line x1="0" y1={y + 1.4} x2="24" y2={y + 1.4} stroke="rgba(12, 8, 5, 0.42)" stroke-width="2.4" />
+          <line x1="0" y1={y} x2="24.5" y2={y} stroke={fabric.stitch} stroke-width="2.1" stroke-linecap="round" />
+          <circle cx="24" cy={y} r="2.1" fill="#18120d" />
         {/each}
       </svg>
 
-      <!-- Authentic Edo Cover Composition: Vertical Top-Left Daisen Strip + Pasted Ezōshi Washi Plate -->
       <div class="cover-face">
-        <!-- Top-Left Traditional Vertical/Tall Pasted Aged-Washi Daisen Title Slip (Ref #5 & #6) -->
         <div class="cover-header-band">
           <button
             type="button"
@@ -173,7 +112,7 @@
           </div>
         </div>
 
-        <!-- Pasted Cream Washi Ezōshi Woodblock Engraving Plate (Keeping our 60fps WebGL2 ASCII!) -->
+        <!-- Pasted Aged-Washi Ezōshi Woodblock ASCII Art Plate (Zero black screen, locked 60fps!) -->
         <button
           type="button"
           class="ezoshi-washi-plate"
@@ -194,14 +133,20 @@
           </div>
         </button>
 
-        <span class="cover-open-whisper">Click clasp or cover to unfold</span>
+        <div class="cover-foot-row">
+          <button type="button" class="cover-ghost-link" onclick={onOpenShelf} {@attach magnetic(0.18)}>
+            書架 Switch Volume
+          </button>
+          <span class="cover-open-whisper">Unclasp ivory toggle to open</span>
+        </div>
       </div>
 
-      <!-- Sculpted Ivory Bone Kohaze Toggle Clasp + Crimson Silk Cord (Animates sliding out!) -->
+      <!-- Sculpted Ivory Bone Kohaze Toggle Clasp + Crimson Silk Cord -->
       <button
         type="button"
         class={['kohaze-clasp', unclasping && 'unclasping']}
         onclick={triggerOpen}
+        {@attach magnetic(0.26)}
         aria-label="Unclasp & Open"
         title="Unclasp ivory toggle to open volume"
       >
@@ -215,109 +160,22 @@
 </div>
 
 <style>
-  .floating-book-stage {
-    position: relative;
+  .cover-sanctuary-stage {
     width: 100%;
     height: 100%;
     display: grid;
     place-items: center;
-    padding: 34px 36px 26px 28px;
     perspective: 2200px;
   }
 
   .wahon-volume {
     position: relative;
-    width: min(472px, 88vw);
-    height: min(630px, 86vh);
+    width: min(468px, 84vw);
+    height: min(618px, 76vh);
     transform-style: preserve-3d;
-    transition: transform 0.28s cubic-bezier(0.22, 0.85, 0.28, 1);
     will-change: transform;
   }
 
-  .wahon-volume:hover:not(.opening) {
-    transform: translate3d(0, -3px, 0);
-  }
-
-  /* Protruding Cream Washi Bookmark Slip at Top of Book (Zero square navbar!) */
-  .top-shelf-slip {
-    position: absolute;
-    top: -28px;
-    left: 62px;
-    height: 34px;
-    padding: 4px 14px 6px;
-    background-color: #f4ecdc;
-    background-image: url('/assets/materials/edo_washi_page.jpg');
-    background-size: cover;
-    border: 1px solid rgba(54, 42, 30, 0.38);
-    border-bottom: none;
-    border-radius: 3px 3px 0 0;
-    color: #241c16;
-    font-family: var(--font-serif);
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    cursor: pointer;
-    box-shadow: 0 -4px 12px rgba(24, 18, 12, 0.16);
-    transition: transform 0.18s cubic-bezier(0.22, 0.85, 0.28, 1);
-    z-index: 1;
-  }
-
-  .top-shelf-slip:hover {
-    transform: translate3d(0, -4px, 0);
-  }
-
-  .slip-kanji {
-    color: #b53a2d;
-    font-weight: 700;
-    font-size: 0.84rem;
-  }
-
-  .slip-text {
-    font-size: 0.72rem;
-    letter-spacing: 0.06em;
-  }
-
-  /* Discreet Edo Wax/Lacquer Window Dots on Upper-Right Cover Rim */
-  .rim-controls {
-    position: absolute;
-    top: -24px;
-    right: 6px;
-    display: flex;
-    gap: 5px;
-    z-index: 12;
-  }
-
-  .rim-dot {
-    width: 22px;
-    height: 22px;
-    border-radius: 50%;
-    border: 1px solid rgba(66, 50, 36, 0.34);
-    background: rgba(245, 237, 224, 0.9);
-    color: #3a2e24;
-    font-size: 0.72rem;
-    line-height: 1;
-    display: grid;
-    place-items: center;
-    cursor: pointer;
-    transition: background 0.14s ease, color 0.14s ease, transform 0.14s ease;
-  }
-
-  .rim-dot.drag {
-    cursor: grab;
-  }
-
-  .rim-dot:hover {
-    background: #2e4c54;
-    color: #f6efe2;
-    transform: translate3d(0, -1px, 0);
-  }
-
-  .rim-dot.close:hover {
-    background: #b53a2d;
-    color: #fff6eb;
-  }
-
-  /* Authentic Thin Fanned Fukurotoji Multi-Leaf Edges */
   .fukurotoji-edge-right {
     position: absolute;
     top: 7px;
@@ -332,9 +190,7 @@
       #f2e9d8 4px
     );
     border-radius: 0 3px 3px 0;
-    box-shadow:
-      inset 2px 0 4px rgba(34, 24, 14, 0.22),
-      6px 8px 16px rgba(20, 15, 10, 0.26);
+    box-shadow: 6px 10px 24px rgba(0, 0, 0, 0.45);
   }
 
   .fukurotoji-edge-bottom {
@@ -350,9 +206,7 @@
       #c9bca4 3.2px
     );
     border-radius: 0 0 4px 2px;
-    box-shadow:
-      inset 0 2px 4px rgba(34, 24, 14, 0.22),
-      0 14px 26px rgba(18, 13, 8, 0.34);
+    box-shadow: 0 18px 36px rgba(0, 0, 0, 0.56);
   }
 
   .washi-endpaper {
@@ -363,9 +217,7 @@
     border-radius: 2px 6px 6px 2px;
     padding: 20px;
     display: flex;
-    box-shadow:
-      inset 20px 0 32px rgba(48, 34, 18, 0.18),
-      0 18px 40px rgba(18, 13, 8, 0.34);
+    box-shadow: inset 20px 0 32px rgba(48, 34, 18, 0.2);
   }
 
   .endpaper-frame {
@@ -381,10 +233,11 @@
   }
 
   .endpaper-whisper {
-    font-size: 0.82rem;
+    font-family: var(--font-brand);
+    font-size: 1rem;
     font-style: italic;
-    letter-spacing: 0.14em;
-    opacity: 0.72;
+    letter-spacing: 0.1em;
+    opacity: 0.78;
   }
 
   .wahon-cover {
@@ -392,34 +245,34 @@
     width: 100%;
     height: 100%;
     display: grid;
-    grid-template-columns: 44px 1fr;
+    grid-template-columns: 42px 1fr;
     background-color: var(--cover-base);
     background-image:
-      linear-gradient(115deg, rgba(255, 250, 238, 0.1) 0%, transparent 45%, rgba(0, 0, 0, 0.2) 100%),
+      linear-gradient(118deg, rgba(255, 250, 238, 0.1) 0%, transparent 45%, rgba(0, 0, 0, 0.22) 100%),
       linear-gradient(0deg, var(--cover-tint), var(--cover-tint)),
       var(--cover-tex);
     background-size: 100% 100%, 100% 100%, cover;
-    border-radius: 2px 6px 6px 2px;
+    border-radius: 3px 8px 8px 3px;
+    border: 1px solid rgba(246, 232, 206, 0.16);
     box-shadow:
-      0 20px 44px rgba(16, 12, 8, 0.42),
-      inset 1px 1px 1px rgba(255, 250, 238, 0.22),
-      inset -2px -2px 6px rgba(0, 0, 0, 0.24);
+      0 26px 58px rgba(0, 0, 0, 0.54),
+      inset 1px 1px 1px rgba(255, 250, 238, 0.22);
     transform-origin: left center;
     transform: translate3d(0, 0, 0) rotateY(0deg);
-    transition: transform 0.54s cubic-bezier(0.22, 0.85, 0.28, 1);
+    transition: transform 0.5s var(--ease);
     backface-visibility: hidden;
     will-change: transform;
   }
 
   .wahon-cover.opening {
-    transform: translate3d(0, 0, 0) rotateY(-154deg);
+    transform: translate3d(0, 0, 0) rotateY(-150deg);
   }
 
   .delicate-yotsume {
     width: 100%;
     height: 100%;
     display: block;
-    background: linear-gradient(90deg, rgba(0, 0, 0, 0.18), transparent 72%, rgba(0, 0, 0, 0.08));
+    background: linear-gradient(90deg, rgba(0, 0, 0, 0.2), transparent 74%, rgba(0, 0, 0, 0.08));
   }
 
   .cover-face {
@@ -437,7 +290,6 @@
     gap: 12px;
   }
 
-  /* Traditional Pasted Aged-Washi Daisen Title Slip */
   .daisen-strip {
     appearance: none;
     flex: 1;
@@ -447,13 +299,13 @@
     background-image: url('/assets/materials/edo_washi_page.jpg');
     background-size: cover;
     border: 1px solid rgba(56, 44, 32, 0.44);
-    box-shadow: 0 5px 14px rgba(16, 11, 7, 0.28);
+    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.34);
     cursor: pointer;
-    transition: transform 0.18s ease;
+    transition: transform 0.18s var(--ease);
   }
 
   .daisen-strip:hover {
-    transform: translate3d(0, -1px, 0);
+    transform: translate3d(0, -2px, 0);
   }
 
   .daisen-inner {
@@ -471,19 +323,21 @@
     font-size: 0.58rem;
     letter-spacing: 0.22em;
     color: #b53a2d;
-    margin-bottom: 3px;
+    margin-bottom: 2px;
   }
 
   h1 {
     margin: 0;
-    font-size: 1.38rem;
-    line-height: 1.16;
-    font-weight: 700;
+    font-family: var(--font-display);
+    font-size: 1.42rem;
+    line-height: 1.18;
+    font-weight: 600;
   }
 
   .daisen-inner p {
     margin: 3px 0 0;
-    font-size: 0.76rem;
+    font-family: var(--font-brand);
+    font-size: 0.96rem;
     color: #5e5042;
     font-style: italic;
   }
@@ -500,35 +354,33 @@
     font-size: 0.62rem;
     letter-spacing: 0.06em;
     color: rgba(248, 242, 230, 0.9);
-    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
   }
 
   .light-cover .folio-tag,
-  .light-cover .cover-open-whisper {
-    color: #463a2e;
-    text-shadow: none;
+  .light-cover .cover-open-whisper,
+  .light-cover .cover-ghost-link {
+    color: #3d3126;
   }
 
-  /* Pasted Cream Washi Ezōshi Woodblock Engraving Plate (Zero dark box!) */
   .ezoshi-washi-plate {
     appearance: none;
     position: relative;
     flex: 1;
     width: 100%;
-    min-height: 310px;
+    min-height: 290px;
     padding: 7px;
     background-color: #f5ede0;
     background-image: url('/assets/materials/edo_washi_page.jpg');
     background-size: cover;
     border: 1px solid rgba(58, 46, 34, 0.42);
-    box-shadow: 0 6px 18px rgba(16, 11, 7, 0.26);
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.34);
     cursor: pointer;
     display: flex;
-    transition: transform 0.18s ease;
+    transition: transform 0.18s var(--ease);
   }
 
   .ezoshi-washi-plate:hover {
-    transform: translate3d(0, -1px, 0);
+    transform: translate3d(0, -2px, 0);
   }
 
   .ezoshi-kyokaku-frame {
@@ -537,7 +389,7 @@
     border: 1.8px solid #241c16;
     outline: 1px solid rgba(36, 28, 22, 0.36);
     outline-offset: -4px;
-    padding: 5px;
+    padding: 4px;
     overflow: hidden;
   }
 
@@ -545,24 +397,45 @@
     position: absolute;
     right: 7px;
     bottom: 6px;
-    font-family: var(--font-mono);
-    font-size: 0.6rem;
-    letter-spacing: 0.08em;
+    font-family: var(--font-serif);
+    font-size: 0.66rem;
+    letter-spacing: 0.04em;
     color: #4d3e31;
-    background: rgba(245, 237, 224, 0.92);
-    padding: 2px 7px;
+    background: rgba(245, 237, 224, 0.94);
+    padding: 2px 8px;
     border: 1px solid rgba(64, 50, 36, 0.3);
   }
 
-  .cover-open-whisper {
-    text-align: center;
-    font-size: 0.7rem;
-    font-style: italic;
-    letter-spacing: 0.08em;
-    color: rgba(245, 238, 224, 0.76);
+  .cover-foot-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
   }
 
-  /* Sculpted Ivory Bone Kohaze Toggle Clasp */
+  .cover-ghost-link {
+    background: rgba(255, 250, 240, 0.12);
+    border: 1px solid rgba(255, 248, 232, 0.22);
+    color: rgba(248, 242, 230, 0.92);
+    font-family: var(--font-serif);
+    font-size: 0.72rem;
+    padding: 4px 10px;
+    border-radius: 7px;
+    cursor: pointer;
+    transition: border-color 0.16s ease, background 0.16s ease;
+  }
+
+  .cover-ghost-link:hover {
+    border-color: var(--accent-2);
+    background: rgba(255, 250, 240, 0.2);
+  }
+
+  .cover-open-whisper {
+    font-family: var(--font-brand);
+    font-size: 0.88rem;
+    font-style: italic;
+    color: rgba(245, 238, 224, 0.78);
+  }
+
   .kohaze-clasp {
     position: absolute;
     right: -19px;
@@ -585,7 +458,7 @@
     left: 2px;
     width: 18px;
     height: 16px;
-    border: 3px solid #a83226;
+    border: 3px solid #b53a2d;
     border-left: none;
     border-radius: 0 9px 9px 0;
   }
@@ -598,10 +471,10 @@
     border-radius: 7px;
     background: linear-gradient(90deg, #fcf6e8 0%, #e4d4b3 56%, #b49d74 100%);
     border: 1px solid #756141;
-    box-shadow: 3px 5px 10px rgba(18, 12, 6, 0.38);
+    box-shadow: 3px 6px 14px rgba(0, 0, 0, 0.45);
     display: grid;
     place-items: center;
-    transition: transform 0.16s cubic-bezier(0.22, 0.85, 0.28, 1);
+    transition: transform 0.18s var(--ease);
     will-change: transform;
   }
 

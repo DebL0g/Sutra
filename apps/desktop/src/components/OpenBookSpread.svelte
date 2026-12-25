@@ -1,10 +1,7 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import {
-    closeWindow,
     convertPhotoToAscii,
-    minimizeWindow,
-    startDragWindow,
     type AddAttachmentRequest,
     type Book,
     type BookTheme,
@@ -18,18 +15,21 @@
   import { intensityToPetals, petalsToIntensity, stampForEmotion } from '../lib/edoStamps';
   import type { AsciiRenderMode } from '../lib/gpuAsciiEngine';
   import { BOOK_THEMES, COVER_FABRICS, SCENE_CATALOG, themeCssVars } from '../lib/themes';
-  import EdoStampArt from './EdoStampArt.svelte';
   import HankoSeal from './HankoSeal.svelte';
   import PageCurlCanvas from './PageCurlCanvas.svelte';
   import SumiAsciiCanvas from './SumiAsciiCanvas.svelte';
   import SuzuribakoWorkbench from './SuzuribakoWorkbench.svelte';
 
+  type MarginTab = 'spread' | 'index' | 'search' | 'theme';
+
   interface Props {
     book: Book;
     spreads: SpreadBundle[];
     currentIndex: number;
+    activeTab: MarginTab;
     asciiMode: AsciiRenderMode;
     saveStatus: 'saved' | 'saving' | 'dirty';
+    onChangeTab: (tab: MarginTab) => void;
     onChangeAsciiMode: (mode: AsciiRenderMode) => void;
     onSelectIndex: (index: number) => void;
     onUpdateEntry: (updated: SpreadEntry) => void;
@@ -48,8 +48,10 @@
     book,
     spreads,
     currentIndex,
+    activeTab,
     asciiMode,
-    saveStatus,
+    saveStatus: _saveStatus,
+    onChangeTab,
     onChangeAsciiMode,
     onSelectIndex,
     onUpdateEntry,
@@ -60,12 +62,10 @@
     onBurnEntry,
     onSearch,
     onChangeTheme,
-    onCloseCover,
+    onCloseCover: _onCloseCover,
     onOpenShelf,
   }: Props = $props();
 
-  type MarginTab = 'spread' | 'index' | 'search' | 'theme';
-  let activeTab = $state<MarginTab>('spread');
   let flapOpen = $state(false);
   let searchQuery = $state('');
   let searchHits = $state<SearchHit[]>([]);
@@ -73,13 +73,13 @@
   let previewScene = $state<SumiSceneKind>('bamboo_rain');
   let dragOverSide = $state<SpreadSide | null>(null);
 
-  // Suzuribako physical wooden stamp box state
+  // Shoji Suzuribako Drawer state
   let boxOpen = $state(false);
   let boxSection = $state<'stamps' | 'artifacts' | 'rituals'>('stamps');
   let recentStampToast = $state<string | null>(null);
   let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
-  // Silky 60fps curved page-curl physics (drag-to-peel + click/keyboard turn)
+  // Silky 60fps curved page-curl physics
   let curlDirection = $state<'next' | 'prev' | null>(null);
   let curlProgress = $state(0);
   let draggingCurl = $state(false);
@@ -217,7 +217,7 @@
     flapOpen = false;
     playPaperTurnSound();
     const targetIdx = direction === 'prev' ? currentIndex - 1 : currentIndex + 1;
-    animateCurl(direction, 0.02, 1, 440, () => {
+    animateCurl(direction, 0.02, 1, 420, () => {
       onSelectIndex(targetIdx);
     });
   }
@@ -251,11 +251,11 @@
       flapOpen = false;
       playPaperTurnSound();
       const targetIdx = dir === 'prev' ? currentIndex - 1 : currentIndex + 1;
-      animateCurl(dir, current, 1, Math.max(170, (1 - current) * 380), () => {
+      animateCurl(dir, current, 1, Math.max(160, (1 - current) * 360), () => {
         onSelectIndex(targetIdx);
       });
     } else {
-      animateCurl(dir, current, 0, Math.max(130, current * 280));
+      animateCurl(dir, current, 0, Math.max(120, current * 260));
     }
   }
 
@@ -298,23 +298,20 @@
     const idx = spreads.findIndex((b) => b.entry.id === entryId);
     if (idx >= 0) {
       onSelectIndex(idx);
-      activeTab = 'spread';
+      onChangeTab('spread');
     }
   }
 
   function handleKeydown(event: KeyboardEvent) {
     const tag = (event.target as HTMLElement | null)?.tagName;
+    if (event.key === 'Escape' && boxOpen) {
+      boxOpen = false;
+      return;
+    }
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
     if (activeTab !== 'spread') return;
     if (event.key === 'ArrowLeft') triggerFlip('prev');
     if (event.key === 'ArrowRight') triggerFlip('next');
-  }
-
-  function handleRimDrag(e: PointerEvent) {
-    if (e.button !== 0) return;
-    const target = e.target as HTMLElement | null;
-    if (target?.closest('button, input, textarea, select')) return;
-    void startDragWindow();
   }
 
   function toKanjiNumber(num: number): string {
@@ -331,7 +328,6 @@
 <svelte:window onkeydown={handleKeydown} />
 
 {#snippet fukurotojiCrease()}
-  <!-- Authentic Delicate Fukurotoji Center Fold Crease (No clunky plastic loops — like Refs #3, #4, #7!) -->
   <div class="center-fold-crease" aria-hidden="true">
     <div class="hanshin-fish-tail top"></div>
     <span class="hanshin-book-name">{book.title}</span>
@@ -340,40 +336,20 @@
   </div>
 {/snippet}
 
-<!-- Pure Floating Open Edo Book Stage (ZERO square desktop app frame!) -->
 <div
-  class="floating-spread-stage"
+  class="spread-sanctuary-wrap"
   style="
     {themeCssVars(palette)};
-    --cloth-url: url('{fabric.textureUrl}');
-    --cloth-tint: {fabric.tintOverlay};
     --cover-base: {fabric.base};
   "
 >
-  <!-- Subtle Floating Rim Controls Tucked Above the Book's Top Spine Margin -->
-  <div class="book-top-rim" role="presentation" onpointerdown={handleRimDrag}>
-    <button type="button" class="rim-paper-pill" onclick={onCloseCover}>
-      ← Fold Cover
-    </button>
+  {#if recentStampToast}
+    <div class="floating-stamp-toast" role="status">{recentStampToast}</div>
+  {/if}
 
-    <div class="rim-center-drag" title="Drag book across desktop">
-      <span>{book.title}</span>
-      <span class="save-dot">· {saveStatus === 'saving' ? 'Inking...' : saveStatus === 'dirty' ? 'Wet ink' : 'Saved'}</span>
-    </div>
-
-    <div class="rim-win-btns">
-      {#if recentStampToast}
-        <span class="stamp-toast">{recentStampToast}</span>
-      {/if}
-      <button type="button" class="rim-dot" onclick={() => void minimizeWindow()} aria-label="Minimize">−</button>
-      <button type="button" class="rim-dot close" onclick={() => void closeWindow()} aria-label="Close">×</button>
-    </div>
-  </div>
-
-  <!-- Physical Open Edo Wahon Book (Thin Cloth Binding Rim + Multi-Leaf Fanned Fukurotoji Paper) -->
+  <!-- Physical Open Edo Wahon Book Centered in the Lantern Sanctuary -->
   <div class="open-wahon-shell">
     <div class="book-spread-row">
-      <!-- Hanging Crimson Silk Shiori Bookmark Ribbon -->
       {#if currentEntry}
         <button
           type="button"
@@ -386,12 +362,11 @@
         </button>
       {/if}
 
-      <!-- Left & Right Fanned Multi-Leaf Paper Thickness Edges (like Refs #3 & #7!) -->
       <div class="fanned-pages left" aria-hidden="true"></div>
 
       <div class="spread-paper-body" bind:this={spreadFrameEl}>
         {#if activeTab === 'spread' && currentEntry && currentSummary}
-          <!-- LEFT PAGE: 昼 THE DAY (Authentic Kyōkaku Double-Line Woodblock Frame) -->
+          <!-- LEFT PAGE: 昼 THE DAY -->
           <section
             class={['washi-page left-page', dragOverSide === 'left_day' && 'drop-target']}
             aria-label="Left Page: The Day"
@@ -418,12 +393,12 @@
                     onclick={() => toggleSuzuribako('stamps')}
                     title="Change Hanko stamp in Suzuribako"
                   >
-                    <HankoSeal glyph={currentEntry.hanko_stamp.glyph} size={40} />
+                    <HankoSeal glyph={currentEntry.hanko_stamp.glyph} size={38} />
                   </button>
                 {/if}
               </header>
 
-              <!-- 60fps WebGL2 Sumi-e ASCII Artwork Multiplied Straight Into Washi (Paused smoothly during page curls!) -->
+              <!-- Opaque Fast WebGL2 Sumi-e ASCII Artwork (Zero alpha/multiply GPU stall!) -->
               <div class="sumi-art-box">
                 <SumiAsciiCanvas
                   scene={activeScene}
@@ -452,7 +427,7 @@
                   type="text"
                   class="entry-title-in"
                   value={currentEntry.title}
-                  placeholder="Title this day..."
+                  placeholder="Title this day…"
                   oninput={(e) => patchEntry({ title: e.currentTarget.value })}
                 />
 
@@ -460,7 +435,7 @@
                   <textarea
                     class="washi-lines"
                     value={currentEntry.day_narrative}
-                    placeholder="What happened today? Drag & drop a photo onto this page to etch it into Sumi-ink ASCII..."
+                    placeholder="What happened today? Drag & drop a photo onto this page to etch it into Sumi-ink ASCII…"
                     oninput={(e) => patchEntry({ day_narrative: e.currentTarget.value })}
                   ></textarea>
 
@@ -502,7 +477,7 @@
                       <textarea
                         class="washi-lines compact"
                         value={extra.body}
-                        placeholder="Continue writing on this overflow sheet..."
+                        placeholder="Continue writing on this overflow sheet…"
                         oninput={(e) => updateContinuationPage(idx, e.currentTarget.value)}
                       ></textarea>
                     </div>
@@ -539,7 +514,7 @@
 
           {@render fukurotojiCrease()}
 
-          <!-- RIGHT PAGE: 心 THE TRUTH (Stamped Cute-Edo Woodblock Feelings + Reflection) -->
+          <!-- RIGHT PAGE: 心 THE TRUTH (Curated Fine-Art Edo Medallions + Reflection) -->
           <section
             class={['washi-page right-page', dragOverSide === 'right_truth' && 'drop-target']}
             aria-label="Right Page: The Truth"
@@ -570,20 +545,20 @@
                 </button>
               </header>
 
-              <!-- Stamped Cute-Edo Woodblock Feeling Gallery Directly on the Washi Page! -->
-              <div class="stamped-feelings-band" aria-label="Stamped feeling illustrations">
-                {#if currentEntry.emotions.length === 0}
+              <!-- Curated Fine-Art Edo Medallions Stamped Straight onto the Washi Page! -->
+              <div class="stamped-medallions-band" aria-label="Stamped feeling medallions">
+                {#if stampedEmotions.length === 0}
                   <button
                     type="button"
                     class="empty-stamp-prompt"
                     onclick={() => toggleSuzuribako('stamps')}
                   >
-                    Open the red <b>朱肉 Shuniku</b> dish to stamp cute Edo feelings onto this page...
+                    Open the red <b>朱肉 Shuniku</b> dish to stamp Fine-Art Edo medallions onto this page…
                   </button>
                 {:else}
                   {#each stampedEmotions as item (`${item.emo.kind}-${item.emo.label ?? ''}-${item.idx}`)}
                     <div
-                      class="washi-stamped-charm"
+                      class="washi-medallion-stamp"
                       style="--tilt: {item.meta.tiltDeg}deg;"
                     >
                       <button
@@ -595,8 +570,8 @@
                       >
                         ×
                       </button>
-                      <div class="charm-art-ink">
-                        <EdoStampArt stamp={item.meta.stampId} size={62} />
+                      <div class="medallion-frame">
+                        <img src={item.meta.medallionUrl} alt={item.meta.artworkName} />
                       </div>
                       <span class="charm-caption">{item.emo.label ?? item.meta.label}</span>
                       <div class="charm-petals" aria-label={`${item.emo.label ?? item.meta.label} strength`}>
@@ -620,7 +595,7 @@
                   <textarea
                     class="washi-lines truth-lines"
                     value={currentEntry.truth_narrative}
-                    placeholder="Write what stayed beneath the surface..."
+                    placeholder="Write what stayed beneath the surface…"
                     oninput={(e) => patchEntry({ truth_narrative: e.currentTarget.value })}
                   ></textarea>
 
@@ -657,7 +632,6 @@
                   {/if}
                 </div>
 
-                <!-- 3D Creased Folded Secret Flap (Hidden from FTS5 Search) -->
                 {#if currentEntry.sealed_flap !== null}
                   <div class={['secret-flap-fold', flapOpen && 'unfolded']}>
                     <button
@@ -739,7 +713,7 @@
                     class={['index-row', idx === currentIndex && 'active']}
                     onclick={() => {
                       onSelectIndex(idx);
-                      activeTab = 'spread';
+                      onChangeTab('spread');
                     }}
                   >
                     <span class="row-date">{item.entry.entry_date}</span>
@@ -788,11 +762,11 @@
                 <input
                   type="search"
                   bind:value={searchQuery}
-                  placeholder="Search words, feelings, or tags..."
+                  placeholder="Search words, feelings, or tags…"
                   aria-label="Search journal entries"
                 />
                 <button type="submit" class="edo-ink-btn">
-                  {searching ? 'Searching...' : 'Search'}
+                  {searching ? 'Searching…' : 'Search'}
                 </button>
               </form>
             </div>
@@ -820,10 +794,10 @@
             </div>
           </section>
         {:else if activeTab === 'theme'}
-          <section class="washi-page left-page" aria-label="Antique Paper Palettes">
+          <section class="washi-page left-page" aria-label="Sanctuary Worlds & Washi">
             <div class="kyokaku-inner">
-              <span class="folio-kicker">墨 · HANDMADE EDO PAPER</span>
-              <h2 class="tab-heading">Washi Paper Palette</h2>
+              <span class="folio-kicker">墨 · SANCTUARY WORLDS &amp; WASHI PAPER</span>
+              <h2 class="tab-heading">Sanctuary Worlds</h2>
               <div class="palette-stack">
                 {#each themeList as item (item.id)}
                   <button
@@ -838,7 +812,7 @@
                       {item.kanji}
                     </span>
                     <span class="palette-meta">
-                      <strong>{item.name}</strong>
+                      <strong>{item.name} · <em>{item.worldName}</em></strong>
                       <small>{item.tagline}</small>
                     </span>
                   </button>
@@ -851,7 +825,7 @@
 
           <section class="washi-page right-page" aria-label="Sumi-e Masterwork Gallery">
             <div class="kyokaku-inner">
-              <span class="folio-kicker">山水 · 60FPS GPU SUMI-E MASTERWORKS</span>
+              <span class="folio-kicker">山水 · GPU SUMI-E MASTERWORKS</span>
               <h2 class="tab-heading">Living Ink Gallery</h2>
               <div class="sumi-art-box gallery">
                 <SumiAsciiCanvas
@@ -884,21 +858,21 @@
 
       <div class="fanned-pages right" aria-hidden="true"></div>
 
-      <!-- Protruding Cream Washi Edge Bookmark Slips on the Outer Right Margin -->
+      <!-- Protruding Cream Washi Edge Index Slips -->
       <nav class="edge-index-slips" aria-label="Book Margin Slips">
-        <button type="button" class={['edge-slip', activeTab === 'spread' && 'active']} onclick={() => (activeTab = 'spread')}>
+        <button type="button" class={['edge-slip', activeTab === 'spread' && 'active']} onclick={() => onChangeTab('spread')}>
           <span>頁</span>
           <small>Spread</small>
         </button>
-        <button type="button" class={['edge-slip', activeTab === 'index' && 'active']} onclick={() => (activeTab = 'index')}>
+        <button type="button" class={['edge-slip', activeTab === 'index' && 'active']} onclick={() => onChangeTab('index')}>
           <span>目</span>
           <small>Index</small>
         </button>
-        <button type="button" class={['edge-slip', activeTab === 'search' && 'active']} onclick={() => (activeTab = 'search')}>
+        <button type="button" class={['edge-slip', activeTab === 'search' && 'active']} onclick={() => onChangeTab('search')}>
           <span>探</span>
           <small>Search</small>
         </button>
-        <button type="button" class={['edge-slip', activeTab === 'theme' && 'active']} onclick={() => (activeTab = 'theme')}>
+        <button type="button" class={['edge-slip', activeTab === 'theme' && 'active']} onclick={() => onChangeTab('theme')}>
           <span>墨</span>
           <small>Paper</small>
         </button>
@@ -910,7 +884,6 @@
     </div>
   </div>
 
-  <!-- Physical Wooden Suzuribako Stamp & Inkbox Dock (Zero dark rectangle bar!) -->
   {#if currentEntry}
     <SuzuribakoWorkbench
       entry={currentEntry}
@@ -928,112 +901,36 @@
 </div>
 
 <style>
-  .floating-spread-stage {
+  .spread-sanctuary-wrap {
     position: relative;
     width: 100%;
     height: 100%;
-    padding: 8px 18px 10px 16px;
+    padding: 2px 16px 2px 16px;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 6px;
+    gap: 8px;
   }
 
-  /* Subtle Floating Top Rim Above Book Margin (No full-width square header!) */
-  .book-top-rim {
-    width: min(1090px, 97%);
-    padding: 0 46px 0 8px;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 12px;
-  }
-
-  .rim-paper-pill {
-    background-color: #f5ede0;
-    background-image: url('/assets/materials/edo_washi_page.jpg');
-    background-size: cover;
-    border: 1px solid rgba(58, 44, 30, 0.36);
-    color: #2b221a;
-    font-family: var(--font-serif);
-    font-size: 0.72rem;
-    padding: 3px 11px;
-    border-radius: 3px;
-    cursor: pointer;
-    box-shadow: 0 3px 8px rgba(22, 16, 10, 0.14);
-  }
-
-  .rim-paper-pill:hover {
-    border-color: #b53a2d;
-  }
-
-  .rim-center-drag {
-    font-size: 0.74rem;
-    color: #4d3f31;
-    background: rgba(245, 237, 224, 0.85);
-    border: 1px solid rgba(58, 44, 30, 0.24);
-    padding: 2px 14px;
+  .floating-stamp-toast {
+    position: absolute;
+    top: 4px;
+    right: 74px;
+    z-index: 40;
+    padding: 4px 12px;
     border-radius: 99px;
-    cursor: grab;
-    display: inline-flex;
-    gap: 6px;
+    background: var(--shoji-bg);
+    border: 1px solid var(--accent-glow);
+    color: var(--accent-2);
+    font-family: var(--font-serif);
+    font-size: 11.5px;
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.4);
   }
 
-  .save-dot {
-    font-style: italic;
-    opacity: 0.72;
-  }
-
-  .rim-win-btns {
-    display: flex;
-    align-items: center;
-    gap: 5px;
-  }
-
-  .stamp-toast {
-    font-family: var(--font-mono);
-    font-size: 0.66rem;
-    color: #fff6ea;
-    background: #b53a2d;
-    padding: 2px 9px;
-    border-radius: 2px;
-    animation: toastPop 0.2s ease;
-  }
-
-  @keyframes toastPop {
-    from {
-      opacity: 0;
-      transform: translate3d(0, 4px, 0);
-    }
-    to {
-      opacity: 1;
-      transform: translate3d(0, 0, 0);
-    }
-  }
-
-  .rim-dot {
-    width: 22px;
-    height: 22px;
-    border-radius: 50%;
-    border: 1px solid rgba(64, 50, 36, 0.34);
-    background: rgba(245, 237, 224, 0.92);
-    color: #362b21;
-    font-size: 0.72rem;
-    display: grid;
-    place-items: center;
-    cursor: pointer;
-  }
-
-  .rim-dot.close:hover {
-    background: #b53a2d;
-    color: #fff6eb;
-  }
-
-  /* Open Edo Wahon Book Silhouette */
   .open-wahon-shell {
     position: relative;
-    width: min(1090px, 97%);
+    width: min(1070px, 95%);
     flex: 1;
     min-height: 0;
     display: flex;
@@ -1047,32 +944,31 @@
     align-items: stretch;
   }
 
-  /* Hanging Crimson Silk Shiori Bookmark Ribbon */
   .shiori-ribbon {
     position: absolute;
     top: -4px;
-    left: calc(50% - 26px);
+    left: calc(50% - 24px);
     transform: translateX(-50%);
     width: 24px;
-    height: 36px;
+    height: 34px;
     background: linear-gradient(180deg, #b8372a, #8a2219);
     border: none;
     color: #fbf2e4;
+    font-family: var(--font-display);
     font-size: 0.72rem;
     clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 80%, 0 100%);
     cursor: pointer;
     z-index: 30;
-    transition: height 0.2s cubic-bezier(0.22, 0.85, 0.28, 1);
+    transition: height 0.2s var(--ease);
   }
 
   .shiori-ribbon.pinned {
-    height: 50px;
+    height: 48px;
   }
 
-  /* Fanned Thin Fukurotoji Multi-Leaf Paper Thickness Edges (Ref #3 & #7!) */
   .fanned-pages {
-    width: 11px;
-    margin: 5px 0;
+    width: 10px;
+    margin: 4px 0;
     flex-shrink: 0;
     background: repeating-linear-gradient(
       90deg,
@@ -1081,7 +977,6 @@
       #cbbfa8 2.4px,
       var(--paper-base) 3.8px
     );
-    box-shadow: 0 10px 26px rgba(24, 18, 12, 0.24);
   }
 
   .fanned-pages.left {
@@ -1109,15 +1004,13 @@
     border-top: 2px solid var(--cover-base);
     border-bottom: 3px solid var(--cover-base);
     border-radius: 2px;
-    box-shadow:
-      0 22px 48px rgba(22, 16, 10, 0.34),
-      0 4px 12px rgba(22, 16, 10, 0.16);
+    box-shadow: 0 24px 56px rgba(0, 0, 0, 0.56);
     overflow: hidden;
   }
 
   .washi-page {
     position: relative;
-    padding: 15px 18px 13px;
+    padding: 13px 16px 11px;
     color: var(--ink-primary);
     display: flex;
     flex-direction: column;
@@ -1137,21 +1030,19 @@
     box-shadow: inset 0 0 0 2px var(--vermilion);
   }
 
-  /* Authentic Double-Line Woodblock Kyōkaku Border (Ref #3 & #4!) */
   .kyokaku-inner {
     flex: 1;
     min-height: 0;
-    border: 1.6px solid rgba(34, 26, 20, 0.62);
-    outline: 1px solid rgba(34, 26, 20, 0.24);
+    border: 1.5px solid rgba(34, 26, 20, 0.58);
+    outline: 1px solid rgba(34, 26, 20, 0.22);
     outline-offset: -4px;
-    padding: 13px 16px 10px;
+    padding: 12px 15px 9px;
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 7px;
     overflow: hidden;
   }
 
-  /* Authentic Delicate Fukurotoji Center Fold Crease + Hanshin Folio Tail */
   .center-fold-crease {
     position: relative;
     background: linear-gradient(
@@ -1165,12 +1056,12 @@
     flex-direction: column;
     align-items: center;
     justify-content: space-between;
-    padding: 28px 0;
+    padding: 24px 0;
   }
 
   .hanshin-fish-tail {
-    width: 10px;
-    height: 14px;
+    width: 9px;
+    height: 13px;
     background: rgba(34, 26, 20, 0.42);
     clip-path: polygon(0 0, 100% 0, 100% 70%, 50% 100%, 0 70%);
   }
@@ -1181,9 +1072,10 @@
 
   .hanshin-book-name {
     writing-mode: vertical-rl;
+    font-family: var(--font-display);
     font-size: 0.6rem;
     letter-spacing: 0.2em;
-    color: rgba(34, 26, 20, 0.42);
+    color: rgba(34, 26, 20, 0.44);
   }
 
   .hanshin-folio-num {
@@ -1211,8 +1103,9 @@
     border: 1.5px solid var(--ink-primary);
     display: grid;
     place-items: center;
+    font-family: var(--font-display);
     font-size: 0.92rem;
-    font-weight: 700;
+    font-weight: 600;
   }
 
   .woodblock-glyph.truth {
@@ -1223,14 +1116,15 @@
   .folio-date,
   .truth-title {
     display: block;
+    font-family: var(--font-display);
     font-size: 0.96rem;
-    font-weight: 700;
+    font-weight: 600;
   }
 
   .folio-kicker {
     display: block;
     font-family: var(--font-mono);
-    font-size: 0.58rem;
+    font-size: 0.56rem;
     letter-spacing: 0.14em;
     color: var(--ink-muted);
   }
@@ -1241,7 +1135,7 @@
     border: none;
     padding: 0;
     cursor: pointer;
-    transition: transform 0.14s ease;
+    transition: transform 0.14s var(--ease);
   }
 
   .hanko-btn:hover {
@@ -1249,58 +1143,56 @@
   }
 
   .dip-stamp-pill {
-    background: rgba(181, 58, 45, 0.1);
-    border: 1.2px solid rgba(181, 58, 45, 0.5);
+    background: rgba(181, 58, 45, 0.08);
+    border: 1.2px solid rgba(181, 58, 45, 0.46);
     color: var(--vermilion);
     font-family: var(--font-serif);
     font-size: 0.72rem;
-    font-weight: 700;
+    font-weight: 600;
     padding: 4px 10px;
-    border-radius: 3px;
+    border-radius: 6px;
     cursor: pointer;
-    transition: background 0.14s ease, transform 0.14s ease;
+    transition: background 0.16s ease, color 0.16s ease;
   }
 
   .dip-stamp-pill:hover {
     background: var(--vermilion);
     color: #fff8ee;
-    transform: translate3d(0, -1px, 0);
   }
 
-  /* 60fps WebGL2 Sumi-e ASCII Artwork Box */
   .sumi-art-box {
     position: relative;
-    height: 162px;
+    height: 158px;
     flex-shrink: 0;
-    border-top: 1px solid rgba(34, 26, 20, 0.25);
-    border-bottom: 1px solid rgba(34, 26, 20, 0.25);
+    border-top: 1px solid rgba(34, 26, 20, 0.22);
+    border-bottom: 1px solid rgba(34, 26, 20, 0.22);
     overflow: hidden;
   }
 
   .sumi-art-box.gallery {
-    height: 238px;
+    height: 236px;
   }
 
   .art-tanzaku {
     position: absolute;
     right: 4px;
     bottom: 4px;
-    font-family: var(--font-mono);
-    font-size: 0.56rem;
+    font-family: var(--font-serif);
+    font-size: 0.62rem;
     color: var(--ink-muted);
-    background: rgba(245, 237, 224, 0.88);
-    padding: 1px 6px;
+    background: rgba(245, 237, 224, 0.92);
+    padding: 1px 7px;
     border: 1px solid rgba(58, 44, 30, 0.24);
   }
 
-  /* Stamped Cute-Edo Woodblock Feeling Gallery Directly on Washi! */
-  .stamped-feelings-band {
+  /* Curated Fine-Art Edo Medallions Stamped onto Washi */
+  .stamped-medallions-band {
     display: flex;
     gap: 10px;
     align-items: flex-start;
     flex-wrap: wrap;
-    min-height: 94px;
-    padding: 6px 4px 8px;
+    min-height: 98px;
+    padding: 4px 2px 8px;
     border-bottom: 1px dashed rgba(34, 26, 20, 0.2);
   }
 
@@ -1316,26 +1208,25 @@
     cursor: pointer;
   }
 
-  .washi-stamped-charm {
+  .washi-medallion-stamp {
     position: relative;
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 2px;
-    padding: 2px 5px;
+    gap: 3px;
     transform: rotate(var(--tilt, 0deg));
-    animation: stampThump 0.26s cubic-bezier(0.18, 0.9, 0.32, 1.15);
+    animation: stampThump 0.26s var(--ease);
     will-change: transform;
   }
 
   @keyframes stampThump {
     0% {
       opacity: 0;
-      transform: scale(1.28) rotate(var(--tilt, 0deg));
+      transform: scale(1.22) rotate(var(--tilt, 0deg));
     }
     70% {
       opacity: 1;
-      transform: scale(0.95) rotate(var(--tilt, 0deg));
+      transform: scale(0.96) rotate(var(--tilt, 0deg));
     }
     100% {
       opacity: 1;
@@ -1343,15 +1234,27 @@
     }
   }
 
-  .charm-art-ink {
-    mix-blend-mode: multiply;
+  .medallion-frame {
+    width: 64px;
+    height: 64px;
+    border-radius: 4px;
+    overflow: hidden;
+    border: 1px solid rgba(34, 26, 20, 0.34);
+    box-shadow: 0 3px 8px rgba(30, 22, 14, 0.14);
+  }
+
+  .medallion-frame img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
   }
 
   .charm-caption {
+    font-family: var(--font-serif);
     font-size: 0.66rem;
-    font-weight: 700;
+    font-weight: 600;
     color: var(--ink-primary);
-    letter-spacing: 0.02em;
   }
 
   .charm-petals {
@@ -1360,8 +1263,8 @@
   }
 
   .mini-petal {
-    width: 8px;
-    height: 8px;
+    width: 7.5px;
+    height: 7.5px;
     border-radius: 50% 50% 50% 0;
     transform: rotate(-45deg);
     border: 1px solid var(--vermilion);
@@ -1376,22 +1279,23 @@
 
   .charm-unpin {
     position: absolute;
-    top: -2px;
-    right: -2px;
-    width: 16px;
-    height: 16px;
+    top: -4px;
+    right: -4px;
+    width: 17px;
+    height: 17px;
     border-radius: 50%;
-    border: none;
-    background: rgba(245, 237, 224, 0.9);
+    border: 1px solid rgba(58, 44, 30, 0.3);
+    background: #fbf5e9;
     color: var(--ink-muted);
     font-size: 0.72rem;
     line-height: 1;
     cursor: pointer;
     opacity: 0;
     transition: opacity 0.14s ease;
+    z-index: 2;
   }
 
-  .washi-stamped-charm:hover .charm-unpin {
+  .washi-medallion-stamp:hover .charm-unpin {
     opacity: 1;
   }
 
@@ -1400,9 +1304,9 @@
     border: none;
     background: transparent;
     color: var(--ink-primary);
-    font-family: var(--font-serif);
-    font-size: 1.14rem;
-    font-weight: 700;
+    font-family: var(--font-display);
+    font-size: 1.18rem;
+    font-weight: 600;
     outline: none;
     user-select: text;
   }
@@ -1419,7 +1323,7 @@
 
   .washi-lines {
     width: 100%;
-    min-height: 155px;
+    min-height: 145px;
     flex: 1;
     resize: none;
     border: none;
@@ -1428,18 +1332,18 @@
     background-image: repeating-linear-gradient(
       to bottom,
       transparent 0px,
-      transparent 28px,
-      var(--paper-rule) 29px
+      transparent 27px,
+      var(--paper-rule) 28px
     );
     color: var(--ink-primary);
     font-family: var(--font-serif);
-    font-size: 0.92rem;
-    line-height: 29px;
+    font-size: 0.9rem;
+    line-height: 28px;
     user-select: text;
   }
 
   .washi-lines.truth-lines {
-    min-height: 180px;
+    min-height: 170px;
   }
 
   .washi-lines.compact {
@@ -1459,7 +1363,6 @@
     padding: 8px 8px 6px;
     background: #fbf6eb;
     border: 1px solid rgba(46, 36, 26, 0.32);
-    box-shadow: 0 3px 10px rgba(24, 18, 10, 0.12);
   }
 
   .washi-polaroid pre {
@@ -1473,15 +1376,15 @@
   .sketch-card img {
     display: block;
     width: 100%;
-    max-height: 112px;
+    max-height: 110px;
     object-fit: contain;
-    mix-blend-mode: multiply;
   }
 
   .washi-polaroid figcaption,
   .sketch-card figcaption {
     margin-top: 4px;
-    font-size: 0.68rem;
+    font-family: var(--font-brand);
+    font-size: 0.84rem;
     font-style: italic;
     color: var(--ink-muted);
     text-align: center;
@@ -1491,15 +1394,15 @@
     position: relative;
     padding: 7px 24px 7px 11px;
     border-left: 3px solid var(--vermilion);
+    font-family: var(--font-serif);
     font-size: 0.78rem;
     font-style: italic;
-    box-shadow: 0 2px 6px rgba(24, 16, 8, 0.1);
   }
 
-  .tanzaku-slip.blush { background: rgba(243, 210, 204, 0.78); }
-  .tanzaku-slip.ochre { background: rgba(240, 221, 181, 0.78); }
-  .tanzaku-slip.sage { background: rgba(214, 226, 205, 0.78); }
-  .tanzaku-slip.indigo { background: rgba(211, 221, 232, 0.78); }
+  .tanzaku-slip.blush { background: rgba(243, 210, 204, 0.8); }
+  .tanzaku-slip.ochre { background: rgba(240, 221, 181, 0.8); }
+  .tanzaku-slip.sage { background: rgba(214, 226, 205, 0.8); }
+  .tanzaku-slip.indigo { background: rgba(211, 221, 232, 0.8); }
   .tanzaku-slip p { margin: 0; }
 
   .voice-card {
@@ -1507,7 +1410,7 @@
     align-items: center;
     gap: 8px;
     padding: 5px 9px;
-    background: rgba(255, 250, 240, 0.7);
+    background: rgba(255, 250, 240, 0.72);
     border: 1px solid rgba(58, 44, 30, 0.25);
     font-size: 0.72rem;
   }
@@ -1547,8 +1450,6 @@
     border: 1px dashed rgba(181, 58, 45, 0.45);
     background: rgba(181, 58, 45, 0.05);
     padding: 6px 9px;
-    transform-origin: top center;
-    transition: transform 0.24s cubic-bezier(0.22, 0.85, 0.28, 1);
   }
 
   .flap-toggle {
@@ -1584,6 +1485,7 @@
   }
 
   .body-kicker {
+    font-family: var(--font-display);
     font-size: 0.72rem;
     color: var(--ink-muted);
     white-space: nowrap;
@@ -1611,7 +1513,7 @@
 
   .folio-foot {
     margin-top: auto;
-    padding-top: 5px;
+    padding-top: 4px;
     border-top: 1px solid var(--paper-rule);
     display: flex;
     justify-content: space-between;
@@ -1658,16 +1560,16 @@
   }
 
   .ritual-kanji {
+    font-family: var(--font-display);
     font-size: 2rem;
     color: var(--vermilion);
   }
 
-  /* Protruding Cream Washi Edge Slips */
   .edge-index-slips {
     display: flex;
     flex-direction: column;
     gap: 6px;
-    padding: 20px 0 0;
+    padding: 18px 0 0;
     margin-left: -1px;
     z-index: 6;
   }
@@ -1678,22 +1580,22 @@
     background-color: #f4ecdc;
     background-image: url('/assets/materials/edo_washi_page.jpg');
     background-size: cover;
-    border: 1px solid rgba(54, 42, 30, 0.4);
+    border: 1px solid rgba(54, 42, 30, 0.44);
     border-left: none;
-    border-radius: 0 3px 3px 0;
+    border-radius: 0 5px 5px 0;
     color: #261d16;
-    font-family: var(--font-serif);
+    font-family: var(--font-display);
     display: flex;
     flex-direction: column;
     align-items: center;
     gap: 1px;
     cursor: pointer;
-    box-shadow: 3px 4px 10px rgba(24, 16, 10, 0.2);
-    transition: transform 0.14s ease;
+    box-shadow: 4px 5px 14px rgba(0, 0, 0, 0.36);
+    transition: transform 0.16s var(--ease);
   }
 
-  .edge-slip span { font-size: 0.92rem; font-weight: 700; }
-  .edge-slip small { font-size: 0.56rem; opacity: 0.78; }
+  .edge-slip span { font-size: 0.9rem; font-weight: 600; }
+  .edge-slip small { font-family: var(--font-sans); font-size: 0.56rem; opacity: 0.78; }
 
   .edge-slip:hover,
   .edge-slip.active {
@@ -1710,10 +1612,10 @@
     border-color: #8c271d;
   }
 
-  /* Index / Search / Paper Gallery */
   .tab-heading {
     margin: 0;
-    font-size: 1.18rem;
+    font-family: var(--font-display);
+    font-size: 1.2rem;
   }
 
   .index-list,
@@ -1728,14 +1630,15 @@
   .index-row,
   .palette-opt {
     text-align: left;
-    background: rgba(255, 252, 244, 0.52);
+    background: rgba(255, 252, 244, 0.56);
     border: 1px solid rgba(58, 44, 30, 0.24);
+    border-radius: 4px;
     padding: 8px 10px;
     color: var(--ink-primary);
     font-family: var(--font-serif);
     display: flex;
     align-items: center;
-    gap: 9px;
+    gap: 10px;
     cursor: pointer;
   }
 
@@ -1761,6 +1664,7 @@
     border: 1.5px solid;
     display: grid;
     place-items: center;
+    font-family: var(--font-display);
     font-size: 0.84rem;
     white-space: nowrap;
     flex-shrink: 0;
@@ -1772,6 +1676,12 @@
     gap: 2px;
   }
 
+  .palette-meta em {
+    font-family: var(--font-brand);
+    font-weight: 500;
+    color: var(--vermilion);
+  }
+
   .palette-meta small { font-size: 0.7rem; color: var(--ink-muted); }
 
   .search-form {
@@ -1781,7 +1691,7 @@
 
   .search-form input {
     flex: 1;
-    background: rgba(255, 252, 245, 0.8);
+    background: rgba(255, 252, 245, 0.85);
     border: 1px solid rgba(58, 44, 30, 0.34);
     padding: 7px 10px;
     font-family: var(--font-serif);
@@ -1823,8 +1733,8 @@
     border-color: var(--vermilion);
     background: rgba(181, 58, 45, 0.1);
     color: var(--vermilion);
-    font-weight: 700;
+    font-weight: 600;
   }
 
-  .sc-kanji { font-weight: 700; }
+  .sc-kanji { font-family: var(--font-display); font-weight: 600; }
 </style>
