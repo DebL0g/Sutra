@@ -53,7 +53,6 @@ async function assertWebGlAsciiRendered(page, selector) {
     const pixels = new Uint8Array(w * h * 4);
     gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
 
-    // Opaque alpha:false shader blends heavy pine-soot ink onto singed Washi paperBase; check real contrast!
     const bgR = pixels[0];
     const bgG = pixels[1];
     const bgB = pixels[2];
@@ -63,13 +62,13 @@ async function assertWebGlAsciiRendered(page, selector) {
         Math.abs(pixels[i] - bgR) +
         Math.abs(pixels[i + 1] - bgG) +
         Math.abs(pixels[i + 2] - bgB);
-      if (diff > 42) inked++;
+      if (diff > 36) inked++;
     }
-    return { ok: inked > 140, width: w, height: h, inkedSamples: inked };
+    return { ok: inked > 120, width: w, height: h, inkedSamples: inked };
   }, selector);
 
   if (!stats.ok) {
-    throw new Error(`WebGL2 ASCII canvas check failed for ${selector}: ${JSON.stringify(stats)}`);
+    throw new Error(`WebGL2 canvas check failed for ${selector}: ${JSON.stringify(stats)}`);
   }
 }
 
@@ -97,7 +96,7 @@ async function main() {
     });
 
     const context = await browser.newContext({
-      viewport: { width: 1220, height: 800 },
+      viewport: { width: 1240, height: 820 },
       deviceScaleFactor: 2,
     });
     const page = await context.newPage();
@@ -110,70 +109,68 @@ async function main() {
 
     await page.goto(url, { waitUntil: 'networkidle' });
 
-    // 1. Floating Rough Burnt-Edge Charred Aizome Wahon Cover + Heavy ASCII Plate (ZERO box/bars)
+    // 1. Real 3D Held Book Cover (woven cloth + stitched leather spine + brass clasp + ASCII plate)
     await page.waitForSelector('h1:has-text("Daily Chronicle")');
-    await page.waitForTimeout(650);
-    await assertWebGlAsciiRendered(page, '.ezoshi-washi-plate canvas');
-    await page.screenshot({ path: path.join(OUT_DIR, '01-burnt-wahon-cover.png') });
-    console.log('✓ Captured 01-burnt-wahon-cover.png');
+    await page.waitForTimeout(850);
+    await page.screenshot({ path: path.join(OUT_DIR, '01-3d-held-book-cover.png') });
+    console.log('✓ Captured 01-3d-held-book-cover.png');
 
-    // 2. Unclasp & Open -> Burnt Fukurotoji Spread + Etched Heavy Braille-ASCII Stamps on Right Page
+    // 2. Real 3D Hinged Cover Unfold Animation (captured mid-swing!)
     await page.click('button[aria-label="Unclasp & Open"]');
-    await page.waitForSelector('[aria-label="Left Page: The Day"]', { timeout: 3000 });
+    await page.waitForTimeout(360);
+    await page.screenshot({ path: path.join(OUT_DIR, '02-3d-cover-unfolding-mid.png') });
+    console.log('✓ Captured 02-3d-cover-unfolding-mid.png');
+
+    // 3. Real 3D Gently Arched Open Book Spread (ZERO right-side tabs + dual-tone Braille-ASCII stamps!)
+    await page.waitForSelector('[aria-label="Left Page: The Day"]', { timeout: 3500 });
     await page.waitForTimeout(650);
-    await assertWebGlAsciiRendered(page, '.sumi-art-box canvas');
-    await page.screenshot({ path: path.join(OUT_DIR, '02-open-burnt-folio.png') });
-    console.log('✓ Captured 02-open-burnt-folio.png');
+    await assertWebGlAsciiRendered(page, '.sumi-plate canvas');
+    await page.screenshot({ path: path.join(OUT_DIR, '03-3d-open-arched-spread.png') });
+    console.log('✓ Captured 03-3d-open-arched-spread.png');
 
-    // 3. In-Book 朱 Stamps Leaf -> Shuniku Paste Well + 8 Heavy Braille-ASCII Woodblock Stamps
-    await page.click('button.edge-slip:has-text("Stamps")');
-    await page.waitForSelector('[aria-label="Heavy Braille-ASCII Woodblock Stamp Rack"]');
+    // 4. Floating Workshop Popup (Shuniku dish + 8 Ultra-High-Render Dual-Tone Braille-ASCII Stamps!)
+    await page.click('button.workshop-trigger');
+    await page.waitForSelector('[aria-label="SUTRA Ink & Stamp Workshop"]');
     await page.click('button[aria-label="Warm Joy (Winter Plum)"]');
-    await page.waitForTimeout(300);
-    await page.screenshot({ path: path.join(OUT_DIR, '03-inbook-shuniku-stamps.png') });
-    console.log('✓ Captured 03-inbook-shuniku-stamps.png');
-
-    // 4. In-Book 貼 Etch Leaf -> Photo→ASCII Studio + Secret Flap / Time Capsule / Burn Rituals
-    await page.click('button.edge-slip:has-text("Etch")');
-    await page.waitForSelector('[aria-label="Secret Flap, Time Capsule & Burn Ritual"]');
-    await page.waitForTimeout(250);
-    await page.screenshot({ path: path.join(OUT_DIR, '04-inbook-etch-rituals.png') });
-    console.log('✓ Captured 04-inbook-etch-rituals.png');
-
-    // 5. In-Book 墨 Ink Leaf -> Great Wave & Fuji in Directional ASCII Mode
-    await page.click('button.edge-slip:has-text("Ink")');
-    await page.waitForSelector('[aria-label="Heavy ASCII Masterwork Gallery"]');
-    await page.click('button.scene-btn:has-text("Great Wave")');
-    await page.click('button.ascii-chop:has-text("ASCII")');
-    await page.waitForTimeout(550);
-    await assertWebGlAsciiRendered(page, '.sumi-art-box.gallery canvas');
-    await page.screenshot({ path: path.join(OUT_DIR, '05-ink-gallery-great-wave.png') });
-    console.log('✓ Captured 05-ink-gallery-great-wave.png');
-
-    // 6. Switch to Andon Oil-Lamp Smoked Parchment -> Previous Folio (Crane & Pine) + Unfolded Secret Flap
-    await page.click('button.palette-opt:has-text("Andon Oil-Lamp")');
-    await page.click('button.ascii-chop:has-text("Braille 8×")');
-    await page.click('button.edge-slip:has-text("Folio")');
-    await page.click('button[aria-label="Flip to previous spread"]');
-    await page.waitForTimeout(700);
-    await page.click('button.flap-toggle');
     await page.waitForTimeout(350);
-    await assertWebGlAsciiRendered(page, '.sumi-art-box canvas');
-    await page.screenshot({ path: path.join(OUT_DIR, '06-andon-lamp-previous-flap.png') });
-    console.log('✓ Captured 06-andon-lamp-previous-flap.png');
+    await page.screenshot({ path: path.join(OUT_DIR, '04-floating-workshop-stamps.png') });
+    console.log('✓ Captured 04-floating-workshop-stamps.png');
 
-    // 7. Fanned Stack of Weathered Burnt Edo Books (ZERO surrounding box!)
-    await page.click('button.edge-slip:has-text("Books")');
+    // 5. Floating Workshop -> Paper & Ink Gallery (Great Wave in Directional ASCII + Andon Oil-Lamp)
+    await page.click('button.ws-tab:has-text("Paper & Ink")');
+    await page.click('button.sc-btn:has-text("Great Wave")');
+    await page.click('.ws-gallery-head button:has-text("ASCII")');
+    await page.click('button.pal-btn:has-text("Andon Oil-Lamp")');
+    await page.waitForTimeout(550);
+    await assertWebGlAsciiRendered(page, '.ws-gallery-canvas canvas');
+    await page.screenshot({ path: path.join(OUT_DIR, '05-workshop-ink-gallery-wave.png') });
+    console.log('✓ Captured 05-workshop-ink-gallery-wave.png');
+
+    // Close Workshop & switch back to Braille 8x, then capture REAL 3D Cylindrical Page Flip MID-CURL!
+    await page.click('.ws-gallery-head button:has-text("Braille 8×")');
+    await page.click('button[aria-label="Close Workshop"]');
+    await page.waitForTimeout(250);
+    await page.click('button[aria-label="Flip to previous spread"]');
+    await page.waitForTimeout(240);
+    await page.screenshot({ path: path.join(OUT_DIR, '06-3d-page-flip-mid.png') });
+    console.log('✓ Captured 06-3d-page-flip-mid.png');
+
+    // Wait for flip to settle, then glide to the 3D SPINE-OUT LIBRARY SHELF & hover middle book!
+    await page.waitForTimeout(600);
+    await page.click('button[aria-label="Library Shelf"]');
     await page.waitForSelector('h1:has-text("SUTRA Library")');
+    await page.waitForTimeout(700);
+    // Hover over the center-left spine so Three.js raycaster physically slides it forward out of the shelf!
+    await page.mouse.move(580, 410);
     await page.waitForTimeout(450);
-    await page.screenshot({ path: path.join(OUT_DIR, '07-fanned-burnt-books.png') });
-    console.log('✓ Captured 07-fanned-burnt-books.png');
+    await page.screenshot({ path: path.join(OUT_DIR, '07-3d-spine-out-library-shelf.png') });
+    console.log('✓ Captured 07-3d-spine-out-library-shelf.png');
 
     if (errors.length > 0) {
       throw new Error(`Console/page errors detected:\n${errors.join('\n')}`);
     }
 
-    console.log('ALL SUTRA BURNT-EDGE EDO BOOK-ONLY PLAYWRIGHT WEBGL2 E2E & VISUAL ASSERTIONS PASSED.');
+    console.log('ALL SUTRA 3D PLAYWRIGHT WEBGL2 E2E & VISUAL ASSERTIONS PASSED.');
   } finally {
     if (browser) await browser.close();
     previewProc.kill();

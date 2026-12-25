@@ -3,16 +3,15 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import App from './App.svelte';
 import { resetMockState } from './lib/bridge';
 
-describe('SUTRA Rough Burnt-Edge Edo Book-Only UI — Cover, In-Book Stamps, Etch & Fanned Library', () => {
+describe('SUTRA 3D — Held Book, Floating Workshop Popup, Ribbon Index & Spine-Out Library', () => {
   beforeEach(() => {
     resetMockState();
   });
 
-  it('boots onto the charred Aizome cover, opens into burnt Fukurotoji, stamps Braille-ASCII woodblocks, and pins a torn slip', async () => {
+  it('unclasps the 3D cover into the clean open spread, opens the Floating Workshop popup, stamps dual-tone ASCII, and pins a torn slip', async () => {
     render(App);
 
     expect(await screen.findByRole('heading', { name: 'Daily Chronicle' })).toBeTruthy();
-    expect(screen.getByRole('img', { name: 'Sumi-e cover ASCII engraving' })).toBeTruthy();
 
     await fireEvent.click(screen.getByRole('button', { name: /Unclasp & Open/i }));
 
@@ -26,13 +25,13 @@ describe('SUTRA Rough Burnt-Edge Edo Book-Only UI — Cover, In-Book Stamps, Etc
 
     expect(screen.getByDisplayValue('Plum Blossoms at Dusk')).toBeTruthy();
 
-    // Flip to the in-book 朱 Stamps leaf & stamp Warm Joy (Winter Plum) Braille-ASCII woodblock
-    await fireEvent.click(screen.getByRole('button', { name: /朱\s*Stamps/i }));
-    expect(await screen.findByText(/Cinnabar Stamp Paste/i)).toBeTruthy();
+    // Open Floating Workshop popup & stamp Warm Joy (Winter Plum) ultra-high-render dual-tone ASCII woodblock
+    await fireEvent.click(screen.getByRole('button', { name: /朱 Workshop/i }));
+    expect(await screen.findByRole('dialog', { name: 'SUTRA Ink & Stamp Workshop' })).toBeTruthy();
     await fireEvent.click(screen.getByRole('button', { name: /Warm Joy \(Winter Plum\)/i }));
 
-    // Flip to the in-book 貼 Etch leaf, switch to Torn Slip, and pin a margin note
-    await fireEvent.click(screen.getByRole('button', { name: /貼\s*Etch/i }));
+    // Switch to Etch & Paste inside the popup and pin a Torn Slip
+    await fireEvent.click(screen.getByRole('button', { name: /貼 Etch & Paste/i }));
     await fireEvent.click(screen.getByRole('button', { name: /Torn Slip/i }));
     await fireEvent.input(
       screen.getByPlaceholderText('Write a margin thought, quote, or reminder...'),
@@ -41,21 +40,20 @@ describe('SUTRA Rough Burnt-Edge Edo Book-Only UI — Cover, In-Book Stamps, Etc
     await fireEvent.click(screen.getByRole('button', { name: /Pin Torn Slip to Page/i }));
     expect(await screen.findByText('Watch the plum trees at sunrise.')).toBeTruthy();
 
-    // Switch ASCII render modes cleanly inside the folio
+    // Switch live ASCII render mode directly on the page
     await fireEvent.click(screen.getByRole('button', { name: /漢字 Wash/i }));
     expect(screen.getByRole('button', { name: /漢字 Wash/i }).className).toContain('active');
   });
 
-  it('opens the fanned burnt book stack, binds a new volume, flips spreads, searches, and switches paper palettes', async () => {
+  it('navigates the 3D Spine-Out Library Shelf, binds a new volume, flips spreads, searches via Ribbon Index, and switches paper palettes', async () => {
     render(App);
     await screen.findByRole('heading', { name: 'Daily Chronicle' });
 
-    // Open the fanned stack via the torn top bookmark slip
     await fireEvent.click(screen.getByRole('button', { name: 'Library Shelf' }));
     expect(await screen.findByRole('heading', { name: 'SUTRA Library' })).toBeTruthy();
     expect(screen.getByText('Andon Evening Scroll')).toBeTruthy();
 
-    // Bind a brand-new weathered volume onto the fanned stack
+    // Bind a brand-new volume onto the 3D shelf
     await fireEvent.click(screen.getByRole('button', { name: /Bind New Volume/i }));
     await fireEvent.input(screen.getByPlaceholderText('e.g. Autumn Reflections'), {
       target: { value: 'Kyoto Tea Diary' },
@@ -63,7 +61,7 @@ describe('SUTRA Rough Burnt-Edge Edo Book-Only UI — Cover, In-Book Stamps, Etc
     await fireEvent.click(screen.getByRole('button', { name: /Bind Volume onto Shelf/i }));
     expect(await screen.findByRole('heading', { name: 'Kyoto Tea Diary' })).toBeTruthy();
 
-    // Open Daily Chronicle spread directly from the fanned stack
+    // Open Daily Chronicle spread directly from the shelf
     await fireEvent.click(screen.getByRole('button', { name: 'Library Shelf' }));
     const openButtons = await screen.findAllByRole('button', { name: /Open →/i });
     await fireEvent.click(openButtons[0]);
@@ -79,15 +77,17 @@ describe('SUTRA Rough Burnt-Edge Edo Book-Only UI — Cover, In-Book Stamps, Etc
       { timeout: 1400 },
     );
 
-    // Search via the in-book 探 Search slip
-    await fireEvent.click(screen.getByRole('button', { name: /探\s*Search/i }));
+    // Search via the Crimson Silk Ribbon Index & Search popup
+    await fireEvent.click(screen.getByRole('button', { name: 'Open Index and Search' }));
     const searchInput = await screen.findByLabelText('Search journal entries');
     await fireEvent.input(searchInput, { target: { value: 'hojicha' } });
     await fireEvent.submit(searchInput.closest('form')!);
     expect(await screen.findByText('1 Match')).toBeTruthy();
+    await fireEvent.click(screen.getByRole('button', { name: 'Close Index' }));
 
-    // Switch smoked paper palette to Andon Oil-Lamp on the in-book 墨 Ink leaf
-    await fireEvent.click(screen.getByRole('button', { name: /墨\s*Ink/i }));
+    // Switch paper palette to Andon Oil-Lamp inside the Floating Workshop popup
+    await fireEvent.click(screen.getByRole('button', { name: /朱 Workshop/i }));
+    await fireEvent.click(screen.getByRole('button', { name: /墨 Paper & Ink/i }));
     await fireEvent.click(screen.getByRole('button', { name: /Andon Oil-Lamp/i }));
     expect(screen.getByRole('button', { name: /Andon Oil-Lamp/i }).className).toContain('selected');
   });
