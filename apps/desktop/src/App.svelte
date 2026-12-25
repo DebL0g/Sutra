@@ -32,6 +32,8 @@
   let spreads = $state<SpreadBundle[]>([]);
   let currentSpreadIndex = $state(0);
   let saveStatus = $state<'saved' | 'saving' | 'dirty'>('saved');
+  let bootError = $state<string | null>(null);
+  let booted = $state(false);
 
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
   let openTimer: ReturnType<typeof setTimeout> | null = null;
@@ -51,13 +53,24 @@
     currentSpreadIndex = Math.max(0, loaded.length - 1);
   }
 
-  onMount(async () => {
-    const loadedBooks = await listBooks();
-    books = loadedBooks;
-    if (loadedBooks.length > 0) {
-      activeBookId = loadedBooks[0].id;
-      await loadBookSpreads(loadedBooks[0].id);
+  async function bootstrap() {
+    bootError = null;
+    try {
+      const loadedBooks = await listBooks();
+      books = loadedBooks;
+      if (loadedBooks.length > 0) {
+        activeBookId = loadedBooks[0].id;
+        await loadBookSpreads(loadedBooks[0].id);
+      }
+    } catch (err) {
+      bootError = err instanceof Error ? err.message : String(err);
+    } finally {
+      booted = true;
     }
+  }
+
+  onMount(() => {
+    void bootstrap();
   });
 
   onDestroy(() => {
@@ -194,6 +207,16 @@
       onMinimize={() => void minimizeWindow()}
       onClose={() => void closeWindow()}
     />
+  {:else if bootError}
+    <section class="boot-fallback" role="alert">
+      <h2>Could not open your SUTRA library</h2>
+      <p>{bootError}</p>
+      <button type="button" onclick={() => void bootstrap()}>Retry</button>
+    </section>
+  {:else}
+    <section class="boot-fallback" aria-busy={!booted}>
+      <p>Preparing ink &amp; Washi paper...</p>
+    </section>
   {/if}
 </main>
 
@@ -201,7 +224,28 @@
   .sutra-root {
     width: 100%;
     height: 100%;
-    background: transparent;
+    background: radial-gradient(ellipse at 50% 30%, #3a2a1e 0%, #221710 68%, #150e0a 100%);
     overflow: hidden;
+  }
+
+  .boot-fallback {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    color: #efe3cf;
+    font-family: var(--font-serif);
+  }
+
+  .boot-fallback button {
+    background: #9c2c22;
+    color: #fbf3e4;
+    border: 1px solid rgba(255, 224, 184, 0.35);
+    padding: 8px 18px;
+    cursor: pointer;
+    font-family: var(--font-serif);
   }
 </style>

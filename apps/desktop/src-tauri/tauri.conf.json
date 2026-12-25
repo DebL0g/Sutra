@@ -5,7 +5,7 @@
   "identifier": "app.sutra.journal",
   "build": {
     "beforeDevCommand": "npm run dev",
-    "devUrl": "http://localhost:1420",
+    "devUrl": "http://127.0.0.1:1420",
     "beforeBuildCommand": "npm run build",
     "frontendDist": "../dist"
   },
@@ -13,13 +13,16 @@
     "windows": [
       {
         "label": "main",
-        "title": "SUTRA",
-        "width": 520,
-        "height": 680,
+        "title": "SUTRA — 経",
+        "width": 1240,
+        "height": 820,
+        "minWidth": 960,
+        "minHeight": 640,
         "resizable": true,
-        "decorations": false,
-        "transparent": true,
-        "shadow": false,
+        "decorations": true,
+        "transparent": false,
+        "shadow": true,
+        "visible": true,
         "center": true
       }
     ],

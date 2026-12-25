@@ -17,7 +17,7 @@ use sutra_core::{
     CoreStatus,
 };
 use sutra_protocol::{BookId, EntryId};
-use tauri::{LogicalSize, Manager, Size, State};
+use tauri::{Manager, State};
 use uuid::Uuid;
 
 struct AppState {
@@ -325,17 +325,8 @@ fn render_burn_ritual(width: usize, height: usize, progress: f32, seed: u64) -> 
 }
 
 #[tauri::command]
-fn set_book_window_mode(window: tauri::WebviewWindow, mode: WindowMode) -> Result<(), String> {
-    let (w, h) = match mode {
-        WindowMode::Closed => (540.0, 700.0),
-        WindowMode::Open => (1220.0, 780.0),
-        WindowMode::Shelf => (1020.0, 700.0),
-    };
-    window
-        .set_size(Size::Logical(LogicalSize::new(w, h)))
-        .map_err(|e| e.to_string())?;
-    let _ = window.center();
-    Ok(())
+fn set_book_window_mode(_window: tauri::WebviewWindow, _mode: WindowMode) {
+    // Opaque Cedar Desk Window (W1) keeps steady ergonomic desktop dimensions without jarring resizes.
 }
 
 /// Launches the SUTRA Tauri v2 desktop runtime with a persistent local SQLite store.
@@ -347,17 +338,30 @@ pub fn run() {
                 .path()
                 .app_data_dir()
                 .unwrap_or_else(|_| std::env::temp_dir().join("sutra"));
-            let _ = std::fs::create_dir_all(&data_dir);
+            if let Err(err) = std::fs::create_dir_all(&data_dir) {
+                eprintln!("[sutra] failed to create app data dir: {err}");
+            }
             let db_path = data_dir.join("sutra.db");
 
             let mut store = JournalStore::open(&db_path)
-                .or_else(|_| JournalStore::open_in_memory())
+                .or_else(|err| {
+                    eprintln!("[sutra] falling back to in-memory SQLite store: {err}");
+                    JournalStore::open_in_memory()
+                })
                 .expect("initialize SUTRA SQLite store");
-            let _ = seed_initial_shelf_if_empty(&mut store);
+            if let Err(err) = seed_initial_shelf_if_empty(&mut store) {
+                eprintln!("[sutra] initial shelf seed error: {err}");
+            }
 
             app.manage(AppState {
                 store: Mutex::new(store),
             });
+
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = win.unminimize();
+                let _ = win.show();
+                let _ = win.set_focus();
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
