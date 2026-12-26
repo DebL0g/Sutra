@@ -1,112 +1,170 @@
-# SUTRA (सूत्र / 経)
+<p align="center">
+  <img src="apps/desktop/src-tauri/icons/icon.png" alt="SUTRA Vermilion Hanko Seal" width="96" height="96" />
+</p>
 
-> A silk-bound Edo × HD-2D physical ink journal for **Windows Desktop** and **Android**, with Shiori-grade Sobel Colored ASCII art, offline Japanese brush typography, local-first SQLite + FTS5 storage, and **zero-knowledge end-to-end encrypted multi-device sync**.
+<h1 align="center">SUTRA · 経</h1>
+
+<p align="center">
+  <strong>A quiet, physical Edo-style ink journal for Windows, Linux, and Android.</strong><br/>
+  Handmade washi pages, high-render colored ASCII woodblock covers, mood stamps, voice &amp; photo memories, and private end-to-end encrypted sync.
+</p>
+
+<p align="center">
+  <a href="https://github.com/DebL0g/Sutra/releases/latest"><strong>⬇ Download Latest Release</strong></a>
+  &nbsp;·&nbsp;
+  <a href="#install">How to Install</a>
+  &nbsp;·&nbsp;
+  <a href="#preview">Screenshots</a>
+  &nbsp;·&nbsp;
+  <a href="#sync">Multi-Device Sync</a>
+</p>
 
 ---
 
-## Architecture
+## Download & Install <a id="install"></a>
 
-| Component | Stack | Role |
+Head to the [**Latest Release**](https://github.com/DebL0g/Sutra/releases/latest) page and download the file for your device — no coding or terminal needed.
+
+| Platform | File to Download | How to Install |
 |---|---|---|
-| [`crates/sutra-protocol`](crates/sutra-protocol) | Rust | Shared wire contracts, UUIDv7 IDs, Hybrid Logical Clocks (HLC), and E2EE envelope schemas |
-| [`crates/sutra-core`](crates/sutra-core) | Rust | Local-first SQLite + FTS5 engine, `Argon2id` + `XChaCha20-Poly1305` vault crypto, HLC Last-Write-Wins sync state machine, and Photo-to-ASCII engine |
-| [`crates/sutra-server`](crates/sutra-server) | Rust (`axum`, SQLite, WebSockets) | Lightweight zero-knowledge sync relay (never sees plaintext entries, moods, photos, or vault passphrases) |
-| [`crates/sutra-ffi`](crates/sutra-ffi) | Rust (`cdylib` C-ABI) | Panic-safe FFI bridge (`libsutra_ffi.so` / `sutra_ffi.dll`) giving Flutter Android native access to `sutra-core` |
-| [`apps/desktop`](apps/desktop) | Tauri v2 + Svelte 5 + TypeScript | Stage 1: Windows frameless floating HD-2D physical book, double spread, two-tier *Chigaidana* shelf, and Vault Sync UI |
-| [`apps/mobile`](apps/mobile) | Flutter + `dart:ffi` -> `sutra-ffi` | Stage 2B: Android 120fps touch pocket book (3D tilt cover, swipeable page-turn spread, *Chigaidana* shelf, and E2EE Sync) |
+| **Windows** (10 / 11) | `SUTRA_*_x64-setup.exe` *(or `.msi`)* | Double-click the installer and launch **SUTRA** from your Start Menu. |
+| **Linux** (Universal) | `SUTRA_*_amd64.AppImage` | Right-click → **Properties → Allow executing as program**, then double-click *(or run `chmod +x SUTRA*.AppImage && ./SUTRA*.AppImage`)*. |
+| **Linux** (Ubuntu / Debian / Mint) | `SUTRA_*_amd64.deb` | Double-click to install with Software Center *(or `sudo apt install ./SUTRA*.deb`)*. |
+| **Linux** (Fedora / openSUSE) | `SUTRA-*.x86_64.rpm` | Double-click to install *(or `sudo dnf install ./SUTRA*.rpm`)*. |
+| **Android** (6.0+) | `SUTRA-android.apk` | Open the `.apk` on your phone, allow **"Install unknown apps"** if prompted, and tap **Install**. |
+
+> **100% offline by default.** Everything you write stays on your own device unless you choose to turn on Encrypted Sync.
 
 ---
 
-## Running SUTRA Locally
+## Preview <a id="preview"></a>
 
-### 1. Start the Zero-Knowledge Sync Server (Optional, for Multi-Device Sync)
-```powershell
-cd "D:\Vs code\projects\Journal"
+### Desktop (Windows & Linux)
+<table>
+  <tr>
+    <td><img src="docs/screenshots/desktop-cover.png" alt="Desktop 3D Book Cover" /></td>
+    <td><img src="docs/screenshots/desktop-spread.png" alt="Desktop Open Washi Spread" /></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Floating thread-bound book cover with 15 colored ASCII Edo art plates</sub></td>
+    <td align="center"><sub>Two-page spread: <em>The Day</em> on the left, <em>How Today Felt</em> on the right</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/desktop-shelf.png" alt="Chigaidana Study Shelf" /></td>
+    <td><img src="docs/screenshots/desktop-koyomi.png" alt="Koyomi Mood Almanac" /></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><em>Chigaidana</em> study shelf with Golden Dusk &amp; Moonlit Shoji lighting</sub></td>
+    <td align="center"><sub><em>Koyomi</em> mood calendar, sealed Time Capsules, and 1-click export</sub></td>
+  </tr>
+</table>
+
+### Mobile (Android)
+<table>
+  <tr>
+    <td><img src="docs/screenshots/mobile-cover.png" alt="Android Book Cover" /></td>
+    <td><img src="docs/screenshots/mobile-leaf.png" alt="Android Open Leaf" /></td>
+    <td><img src="docs/screenshots/mobile-koyomi.png" alt="Android Koyomi Calendar" /></td>
+    <td><img src="docs/screenshots/mobile-shelf.png" alt="Android Study Shelf" /></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>3D tilt &amp; hinge cover</sub></td>
+    <td align="center"><sub>Photos, voice &amp; note slips</sub></td>
+    <td align="center"><sub>Koyomi calendar &amp; capsules</sub></td>
+    <td align="center"><sub>Living shelf with wind chime</sub></td>
+  </tr>
+</table>
+
+---
+
+## Features
+
+- **Physical Book Feel:** Unfold a thread-bound Edo volume, flip leaves, pin margin note slips, and organize multiple volumes on a living *Chigaidana* wooden shelf.
+- **15 High-Render Colored ASCII Covers & 5 Offline Fonts:** Switch cover art and Japanese ink fonts (`Yuji Boku`, `Klee One`, `Kaisei Decol`, `DotGothic16`, `Silkscreen`) anytime — works completely offline.
+- **Two-Sided Daily Pages:** Write what happened (**昼 The Day**) beside how it actually felt (**心 How Today Felt**) with 7 hand-inked Kanji mood stamps (`晴` `和` `静` `平` `眠` `雨` `嵐`).
+- **Photos, Voice Memos & Rituals:** Turn photos into ASCII art or Polaroids, record encrypted voice memo slips, seal future **Time Capsules (`封`)**, or let go of heavy thoughts with the **Burn-to-Ash Ritual (`火`)**.
+- **Koyomi (`暦`) Almanac & 1-Click Export:** View your month stamped with Kanji mood chops, search every entry offline, and export your journal anytime as clean **Markdown (`.md`)** or **JSON**.
+
+---
+
+## Multi-Device Sync (Zero-Knowledge Encrypted) <a id="sync"></a>
+
+Your words, moods, photos, and voice notes are encrypted on your device using **Argon2id + XChaCha20-Poly1305** before anything leaves your PC or phone. The sync server never sees your plaintext or your vault passphrase.
+
+1. Tap **`雲 Sync`** on your first device and create an account + **Vault Passphrase** *(save your one-time Recovery Key offline)*.
+2. On your second device (Windows, Linux, or Android), tap **`雲 Sync` → Sign In**, enter the same account and Vault Passphrase.
+3. Edits sync automatically in real time over WebSockets. On Android, you can also enable **Fingerprint / Face Quick Unlock** inside the Vault tab.
+
+---
+
+<details>
+<summary><strong>For Developers: Architecture &amp; Building from Source</strong></summary>
+
+### Project Layout
+- [`crates/sutra-protocol`](crates/sutra-protocol) — Shared wire types, UUIDv7 IDs, Hybrid Logical Clocks (HLC), and encrypted envelope schemas
+- [`crates/sutra-core`](crates/sutra-core) — Shared Rust engine (SQLite + FTS5 search, Argon2id + XChaCha20-Poly1305 crypto, HLC LWW sync, Photo-to-ASCII & burn renderer)
+- [`crates/sutra-server`](crates/sutra-server) — Lightweight Rust (`axum` + SQLite + WebSocket) zero-knowledge sync relay
+- [`crates/sutra-ffi`](crates/sutra-ffi) — Panic-safe C-ABI Rust bridge (`libsutra_ffi.so` / `sutra_ffi.dll`) for Flutter
+- [`apps/desktop`](apps/desktop) — Windows & Linux desktop app (Tauri v2 + Svelte 5 + TypeScript)
+- [`apps/mobile`](apps/mobile) — Android companion app (Flutter + `dart:ffi` → `sutra-ffi`)
+
+### Run Locally
+```bash
+# 1. Optional: start local sync server (listens on http://127.0.0.1:8787)
 cargo run -p sutra-server
-# Listens on http://127.0.0.1:8787 (override with SUTRA_BIND=0.0.0.0:8787 for LAN/Android)
+
+# 2. Desktop dev mode (Windows or Linux)
+cd apps/desktop && npm install && npm run tauri dev
+
+# 3. Mobile dev mode (Android device/emulator or Chrome preview)
+cd apps/mobile && flutter pub get && flutter run
 ```
 
-### 2. Run the Windows Desktop App (Tauri v2)
-```powershell
-cd "D:\Vs code\projects\Journal\apps\desktop"
-npm install
-npm run tauri dev
-```
-
-### 3. Run the Flutter Android Companion
-```powershell
-# (Optional) Cross-compile native Rust libsutra_ffi.so for Android ABIs (requires Android NDK + cargo-ndk)
-.\scripts\build-android-rust.ps1
-
-# Run Flutter on Android emulator/device or Chrome preview
-cd "D:\Vs code\projects\Journal\apps\mobile"
-flutter pub get
-flutter run
-```
-> **Syncing Android Emulator to your PC's local `sutra-server`:** use `http://10.0.2.2:8787` as the Sync Server URL on the Android emulator, or your PC's LAN IP (e.g. `http://192.168.1.x:8787` with `SUTRA_BIND=0.0.0.0:8787`) on a physical Android phone.
-
----
-
-## Deploying `sutra-server` for Anywhere Sync (HTTPS / WSS)
-
-- **Docker Compose (Self-Host on PC / NAS / VPS):**
-  ```powershell
-  docker compose up -d
-  ```
-- **Fly.io (Automatic HTTPS + WebSockets + Persistent SQLite Volume):**
-  ```powershell
-  fly launch --no-deploy --copy-config
-  fly volumes create sutra_data --size 1 --region ams
-  fly deploy
-  ```
-- **Render Blueprint:** Connect your GitHub repo to Render — it automatically detects [`render.yaml`](render.yaml) and [`Dockerfile`](Dockerfile).
-
-## Building Release Installers (Windows `.msi`/`.exe` & Android `.apk`)
-
-- **Windows Release Installer locally:**
-  ```powershell
-  cd "D:\Vs code\projects\Journal\apps\desktop"
-  npm run tauri build
-  # Output: target/release/bundle/msi/*.msi & target/release/bundle/nsis/*.exe
-  ```
-- **Android Release `.apk` + Windows Installer via GitHub Actions:**
-  Push a tag (e.g. `git tag v0.1.0 && git push origin v0.1.0`) or click **Actions → SUTRA Release Builds → Run workflow** on GitHub to build and download both the signed Android `.apk` (with native `libsutra_ffi.so` compiled via `cargo-ndk`) and Windows installer automatically.
-
----
-
-## Full Verification Suite
-
-Run every Desktop typecheck, Vitest unit test, Vite build, Rust `fmt`/`clippy`/workspace test (including live cross-device E2EE FFI sync tests), and Flutter `analyze`/widget test from the repo root:
-
+### Run All Tests & Linters
 ```powershell
 .\scripts\check-all.ps1
 ```
 
----
+</details>
 
-## Artwork & Typography Credits
+<details>
+<summary><strong>Self-Hosting the Sync Server (Docker / Fly.io / Render)</strong></summary>
 
-All 15 book cover & spread header illustrations are rendered offline into Shiori-grade Sobel Colored ASCII prints.
+- **Docker Compose (Home PC / NAS / VPS):**
+  ```bash
+  docker compose up -d
+  ```
+- **Fly.io (Automatic HTTPS + WebSockets + Persistent Volume):**
+  ```bash
+  fly launch --no-deploy --copy-config
+  fly volumes create sutra_data --size 1 --region ams
+  fly deploy
+  ```
+- **Render:** Connect this repository to Render — it automatically detects [`render.yaml`](render.yaml) and [`Dockerfile`](Dockerfile).
 
-### Public Domain Ukiyo-e Masterpieces (The Metropolitan Museum of Art — Open Access CC0)
-- **The Great Wave** (`波`) — *Under the Wave off Kanagawa*, Katsushika Hokusai (ca. 1830)
-- **Red Fuji at Dawn** (`赤富士`) — *Fine Wind, Clear Morning*, Katsushika Hokusai (ca. 1830)
-- **Storm Below Fuji** (`白雨`) — *Rainstorm Beneath the Summit*, Katsushika Hokusai (ca. 1830)
-- **Window Cat at Asakusa** (`窓猫`) — *Asakusa Ricefields and Torinomachi Festival*, Utagawa Hiroshige (1857)
-- **Sudden Shower on Bridge** (`夕立`) — *Sudden Shower over Shin-Ōhashi Bridge and Atake*, Utagawa Hiroshige (1857)
-- **Kiso Mountains in Snow** (`木曽雪`) — *Snowy Gorge on the Kiso Road*, Utagawa Hiroshige (1857)
-- **Cherry & Bullfinches** (`桜鳥`) — *Weeping Cherry and Bullfinches*, Kubo Shunman (19th century)
+</details>
 
-### Curated Modern Edo & Ink Artworks
+<details>
+<summary><strong>Artwork &amp; Font Credits</strong></summary>
+
+### Public Domain Ukiyo-e Prints (The Metropolitan Museum of Art — Open Access CC0)
+- **The Great Wave** (`波`) — Katsushika Hokusai (ca. 1830)
+- **Red Fuji at Dawn** (`赤富士`) — Katsushika Hokusai (ca. 1830)
+- **Storm Below Fuji** (`白雨`) — Katsushika Hokusai (ca. 1830)
+- **Window Cat at Asakusa** (`窓猫`) — Utagawa Hiroshige (1857)
+- **Sudden Shower on Bridge** (`夕立`) — Utagawa Hiroshige (1857)
+- **Kiso Mountains in Snow** (`木曽雪`) — Utagawa Hiroshige (1857)
+- **Cherry & Bullfinches** (`桜鳥`) — Kubo Shunman (19th century)
+
+### Curated Modern Edo & Ink Illustrations
 - **Rainy Day & Shiba** (`紫陽花`) — © Kensuke Okazoe (2021)
 - **Road to Edo** (`剣道`) — *Vagabond* illustration by Takehiko Inoue
-- **Crimson Spider Lily** (`彼岸花`) — Poster design by `@Wwtemx_design`
-- **Shrine of Masks** (`仮面`) — *Onmyōji* fan artwork by `@末药`
-- **Cyan Foxfire Spirit** (`狐火`) — *Onmyōji* fan artwork by `@白川柏川`
+- **Crimson Spider Lily** (`彼岸花`) — `@Wwtemx_design`
+- **Shrine of Masks** (`仮面`) — *Onmyōji* fan art by `@末药`
+- **Cyan Foxfire Spirit** (`狐火`) — *Onmyōji* fan art by `@白川柏川`
 - **Cat in Crimson Silk** (`黒猫`), **Warm Tea in Rain** (`雨茶`), **Blossom Veil** (`花影`) — Curated Edo/ink Pinterest collection (attributed to their respective original artists)
 
 ### Bundled Offline Open Font License (OFL) Fonts
-- **Yuji Boku** (`筆` Brush Ink display)
-- **Kaisei Decol** (`版` Woodblock display)
-- **Klee One** (`墨` Soft Pen handwriting)
-- **DotGothic16** & **Silkscreen** (`点` Edo Pixel UI & captions)
+`Yuji Boku`, `Kaisei Decol`, `Klee One`, `DotGothic16`, and `Silkscreen`.
+
+</details>
