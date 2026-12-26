@@ -945,6 +945,13 @@ export async function disconnectSync(): Promise<VaultSyncStatus> {
   return invoke<VaultSyncStatus>('disconnect_sync');
 }
 
+export async function getSyncWsUrl(): Promise<string | null> {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+  return invoke<string | null>('get_sync_ws_url');
+}
+
 export async function closeWindow(): Promise<void> {
   if (!isTauriRuntime()) return;
   const { getCurrentWindow } = await import('@tauri-apps/api/window');

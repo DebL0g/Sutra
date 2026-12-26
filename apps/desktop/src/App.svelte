@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import type {
     Attachment,
     Book,
@@ -20,6 +20,7 @@
     type EdoArtId,
   } from './lib/edoArtCatalog';
   import { applyInkFont, getSavedInkFont } from './lib/inkFonts';
+  import { LiveSyncWatcher } from './lib/liveSync';
   import Hd2dAtmosphere from './components/Hd2dAtmosphere.svelte';
   import Semi3DCover from './components/Semi3DCover.svelte';
   import Semi3DOpenBook from './components/Semi3DOpenBook.svelte';
@@ -44,6 +45,9 @@
   let almanacOpen = $state(false);
   let almanacItems = $state<AlmanacItem[]>([]);
   let syncBusy = $state(false);
+  let liveWsOnline = $state(false);
+  let autoPushTimer: ReturnType<typeof setTimeout> | null = null;
+  let liveSyncWatcher: LiveSyncWatcher | null = null;
   let vaultSyncStatus = $state<VaultSyncStatus>({
     vault_initialized: false,
     vault_unlocked: false,
@@ -120,17 +124,52 @@
     currentIndex = bestIdx;
   }
 
+  async function refreshLiveSyncChannel(): Promise<void> {
+    if (!liveSyncWatcher) return;
+    if (vaultSyncStatus.sync_connected && vaultSyncStatus.vault_unlocked) {
+      const wsUrl = await bridge.getSyncWsUrl();
+      liveSyncWatcher.connect(wsUrl);
+    } else {
+      liveSyncWatcher.disconnect();
+    }
+  }
+
+  function scheduleAutoPush(): void {
+    if (!vaultSyncStatus.sync_connected || !vaultSyncStatus.vault_unlocked) return;
+    if (autoPushTimer) clearTimeout(autoPushTimer);
+    autoPushTimer = setTimeout(() => {
+      if (syncBusy || !vaultSyncStatus.sync_connected || !vaultSyncStatus.vault_unlocked) return;
+      void handleSyncNow().catch(() => {});
+    }, 1800);
+  }
+
   onMount(async () => {
     applyInkFont(getSavedInkFont());
+    liveSyncWatcher = new LiveSyncWatcher(
+      () => {
+        if (!syncBusy && vaultSyncStatus.sync_connected && vaultSyncStatus.vault_unlocked) {
+          void handleSyncNow().catch(() => {});
+        }
+      },
+      (connected) => {
+        liveWsOnline = connected;
+      },
+    );
     try {
       vaultSyncStatus = await bridge.getVaultAndSyncStatus();
       await refreshAllBooksAndSpreads();
       await bridge.setBookWindowMode('closed');
+      await refreshLiveSyncChannel();
     } catch (err) {
       errorBanner = err instanceof Error ? err.message : String(err);
     } finally {
       loading = false;
     }
+  });
+
+  onDestroy(() => {
+    if (autoPushTimer) clearTimeout(autoPushTimer);
+    liveSyncWatcher?.dispose();
   });
 
   async function switchStageMode(next: StageMode): Promise<void> {
@@ -189,6 +228,7 @@
         const saved = await bridge.saveSpreadEntry(plain);
         bundles = bundles.map((item) => (item.entry.id === saved.entry.id ? saved : item));
         vaultSyncStatus = await bridge.getVaultAndSyncStatus();
+        scheduleAutoPush();
       } catch (err) {
         errorBanner = err instanceof Error ? err.message : String(err);
       } finally {
@@ -275,6 +315,10 @@
     try {
       vaultSyncStatus = await bridge.unlockVault(secret, useRecovery);
       syncModalOpen = false;
+      await refreshLiveSyncChannel();
+      if (vaultSyncStatus.sync_connected) {
+        void handleSyncNow().catch(() => {});
+      }
     } finally {
       syncBusy = false;
     }
@@ -284,6 +328,7 @@
     syncBusy = true;
     try {
       vaultSyncStatus = await bridge.lockVault();
+      liveSyncWatcher?.disconnect();
       syncModalOpen = false;
       await switchStageMode('closed');
     } finally {
@@ -299,6 +344,7 @@
       if (res.applied > 0) {
         await refreshAllBooksAndSpreads();
       }
+      await refreshLiveSyncChannel();
       return res.recovery_key;
     } finally {
       syncBusy = false;
@@ -371,6 +417,7 @@
     syncBusy = true;
     try {
       vaultSyncStatus = await bridge.disconnectSync();
+      liveSyncWatcher?.disconnect();
     } finally {
       syncBusy = false;
     }
@@ -393,7 +440,7 @@
       {activeBookId}
       {mouseX}
       {mouseY}
-      syncConnected={vaultSyncStatus.sync_connected}
+      syncConnected={vaultSyncStatus.sync_connected || liveWsOnline}
       onSelectBook={handleSelectBook}
       onCreateBook={handleCreateBook}
       onOpenAlmanac={() => void openAlmanac()}
@@ -407,7 +454,7 @@
       coverArtId={activeCoverArtId}
       {mouseX}
       {mouseY}
-      syncConnected={vaultSyncStatus.sync_connected}
+      syncConnected={vaultSyncStatus.sync_connected || liveWsOnline}
       vaultLocked={isVaultLocked}
       onOpen={() => void switchStageMode('open')}
       onOpenShelf={() => void switchStageMode('shelf')}
@@ -422,7 +469,7 @@
       {currentIndex}
       coverArtId={activeCoverArtId}
       {saving}
-      syncConnected={vaultSyncStatus.sync_connected}
+      syncConnected={vaultSyncStatus.sync_connected || liveWsOnline}
       {mouseX}
       {mouseY}
       onSelectIndex={(idx) => (currentIndex = idx)}

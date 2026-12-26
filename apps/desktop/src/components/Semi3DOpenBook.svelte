@@ -105,6 +105,13 @@
   let voiceTitle = $state('');
   let voiceSeconds = $state(24);
   let playingVoiceId = $state<string | null>(null);
+  let recordingMic = $state(false);
+  let recordedAudioUrl = $state<string | null>(null);
+  let micError = $state<string | null>(null);
+  let mediaRecorder: MediaRecorder | null = null;
+  let mediaStream: MediaStream | null = null;
+  let recTimer: ReturnType<typeof setInterval> | null = null;
+  let activeAudioEl: HTMLAudioElement | null = null;
   let lightboxAttachment = $state<Attachment | null>(null);
   let muted = $state(!isSoundEnabled());
   let flippingDir = $state<'next' | 'prev' | null>(null);
@@ -169,19 +176,97 @@
     return `0:${String(secs).padStart(2, '0')}`;
   }
 
+  async function toggleMicRecording(): Promise<void> {
+    micError = null;
+    if (recordingMic) {
+      recordingMic = false;
+      if (recTimer) {
+        clearInterval(recTimer);
+        recTimer = null;
+      }
+      mediaRecorder?.stop();
+      mediaStream?.getTracks().forEach((t) => t.stop());
+      mediaStream = null;
+      return;
+    }
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      micError = 'Microphone API unavailable here — adjust duration slider below.';
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaStream = stream;
+      const chunks: BlobPart[] = [];
+      const recorder = new MediaRecorder(stream);
+      mediaRecorder = recorder;
+      recordedAudioUrl = null;
+      voiceSeconds = 1;
+      recordingMic = true;
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+      };
+      recorder.onstop = () => {
+        const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          if (typeof reader.result === 'string') {
+            recordedAudioUrl = reader.result;
+          }
+        };
+        reader.readAsDataURL(blob);
+      };
+      recorder.start();
+      recTimer = setInterval(() => {
+        voiceSeconds = Math.min(180, voiceSeconds + 1);
+      }, 1000);
+    } catch (err) {
+      recordingMic = false;
+      micError = err instanceof Error ? err.message : 'Microphone permission denied';
+    }
+  }
+
+  function toggleVoicePlayback(voice: Attachment): void {
+    if (activeAudioEl) {
+      activeAudioEl.pause();
+      activeAudioEl = null;
+    }
+    if (playingVoiceId === voice.id) {
+      playingVoiceId = null;
+      return;
+    }
+    playingVoiceId = voice.id;
+    if (voice.blob_ref && voice.blob_ref.startsWith('data:audio') && typeof Audio !== 'undefined') {
+      const audio = new Audio(voice.blob_ref);
+      activeAudioEl = audio;
+      audio.onended = () => {
+        playingVoiceId = null;
+        activeAudioEl = null;
+      };
+      void audio.play().catch(() => {
+        // Keep animated visual playback fallback if autoplay is blocked.
+      });
+    }
+  }
+
   async function pinVoiceMemo(): Promise<void> {
     if (!currentEntry) return;
+    if (recordingMic) {
+      await toggleMicRecording();
+    }
     playPaperTurnSound();
     await onAddAttachment({
       kind: 'voice_memo',
       side: 'left_day',
       title: voiceTitle.trim() || 'Quiet voice reflection',
-      ascii_payload: null,
-      blob_ref: null,
-      duration_ms: Math.max(3, voiceSeconds) * 1000,
+      ascii_payload: recordedAudioUrl ? 'recorded_audio' : null,
+      blob_ref: recordedAudioUrl,
+      duration_ms: Math.max(1, voiceSeconds) * 1000,
     });
     voiceTitle = '';
     voiceSeconds = 24;
+    recordedAudioUrl = null;
+    micError = null;
     voicePopoverOpen = false;
   }
   const rightNotes = $derived(
@@ -581,7 +666,7 @@
                         <button
                           type="button"
                           class="voice-play"
-                          onclick={() => (playingVoiceId = playingVoiceId === voice.id ? null : voice.id)}
+                          onclick={() => toggleVoicePlayback(voice)}
                           aria-label="Play voice memo"
                         >
                           {playingVoiceId === voice.id ? '■' : '▶'}
@@ -968,9 +1053,26 @@
             placeholder="Voice memo label (e.g. Late night courtyard rain)"
           />
           <div class="mp-row">
-            <span>Duration: 0:{String(voiceSeconds).padStart(2, '0')}</span>
-            <input type="range" min="5" max="59" bind:value={voiceSeconds} />
+            <button
+              type="button"
+              class={['q-tool', recordingMic && 'danger']}
+              onclick={() => void toggleMicRecording()}
+            >
+              {recordingMic ? '■ Stop Mic' : '● Record Mic'}
+            </button>
+            <span>
+              {recordedAudioUrl ? 'Audio Ready · ' : ''}0:{String(voiceSeconds).padStart(2, '0')}
+            </span>
           </div>
+          {#if micError}
+            <small class="mic-hint">{micError}</small>
+          {/if}
+          {#if !recordingMic && !recordedAudioUrl}
+            <div class="mp-row">
+              <span>Quick length:</span>
+              <input type="range" min="5" max="59" bind:value={voiceSeconds} />
+            </div>
+          {/if}
           <button type="button" class="mp-submit" onclick={() => void pinVoiceMemo()}>
             Pin Voice Memo Slip
           </button>
@@ -1749,6 +1851,13 @@
     font-size: 0.82rem;
     color: #18120e;
     margin-bottom: 8px;
+  }
+
+  .mic-hint {
+    display: block;
+    font-size: 0.7rem;
+    color: #a83226;
+    margin: 4px 0 6px;
   }
 
   .lightbox-card {
