@@ -47,6 +47,33 @@ flutter run
 
 ---
 
+## Deploying `sutra-server` for Anywhere Sync (HTTPS / WSS)
+
+- **Docker Compose (Self-Host on PC / NAS / VPS):**
+  ```powershell
+  docker compose up -d
+  ```
+- **Fly.io (Automatic HTTPS + WebSockets + Persistent SQLite Volume):**
+  ```powershell
+  fly launch --no-deploy --copy-config
+  fly volumes create sutra_data --size 1 --region ams
+  fly deploy
+  ```
+- **Render Blueprint:** Connect your GitHub repo to Render — it automatically detects [`render.yaml`](render.yaml) and [`Dockerfile`](Dockerfile).
+
+## Building Release Installers (Windows `.msi`/`.exe` & Android `.apk`)
+
+- **Windows Release Installer locally:**
+  ```powershell
+  cd "D:\Vs code\projects\Journal\apps\desktop"
+  npm run tauri build
+  # Output: target/release/bundle/msi/*.msi & target/release/bundle/nsis/*.exe
+  ```
+- **Android Release `.apk` + Windows Installer via GitHub Actions:**
+  Push a tag (e.g. `git tag v0.1.0 && git push origin v0.1.0`) or click **Actions → SUTRA Release Builds → Run workflow** on GitHub to build and download both the signed Android `.apk` (with native `libsutra_ffi.so` compiled via `cargo-ndk`) and Windows installer automatically.
+
+---
+
 ## Full Verification Suite
 
 Run every Desktop typecheck, Vitest unit test, Vite build, Rust `fmt`/`clippy`/workspace test (including live cross-device E2EE FFI sync tests), and Flutter `analyze`/widget test from the repo root:

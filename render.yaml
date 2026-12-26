@@ -1,0 +1,16 @@
+# Render Blueprint for 1-click SUTRA Zero-Knowledge E2EE Sync Server deployment
+services:
+  - type: web
+    name: sutra-sync-server
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    envVars:
+      - key: SUTRA_BIND
+        value: 0.0.0.0:8787
+      - key: SUTRA_SERVER_DB
+        value: /data/sutra-server.db
+    disk:
+      name: sutra-sync-data
+      mountPath: /data
+      sizeGB: 1

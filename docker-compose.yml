@@ -1,0 +1,18 @@
+services:
+  sutra-sync:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: sutra-sync-server
+    restart: unless-stopped
+    ports:
+      - "8787:8787"
+    environment:
+      SUTRA_BIND: "0.0.0.0:8787"
+      SUTRA_SERVER_DB: "/data/sutra-server.db"
+      RUST_LOG: "sutra_server=info"
+    volumes:
+      - sutra_sync_data:/data
+
+volumes:
+  sutra_sync_data:
