@@ -17,16 +17,22 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
 
-      - name: Set up Android SDK & NDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android NDK 26
-        run: sdkmanager "ndk;26.3.11579264"
+      - name: Configure Android SDK & NDK
+        run: |
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | sort -V | tail -n 1)"
+          echo "Using sdkmanager: $SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          if [ ! -d "$ANDROID_HOME/ndk" ] || [ -z "$(ls -A "$ANDROID_HOME/ndk")" ]; then
+            "$SDKMANAGER" "ndk;27.0.12077973"
+          fi
+          NDK_DIR="$(find "$ANDROID_HOME/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
+          echo "Using Android NDK: $NDK_DIR"
 
       - name: Set up Rust + Android targets
         uses: dtolnay/rust-toolchain@stable
@@ -37,8 +43,6 @@ jobs:
         run: cargo install cargo-ndk --locked
 
       - name: Cross-compile libsutra_ffi.so for Android ABIs
-        env:
-          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/26.3.11579264
         run: |
           sed -i '/"apps\/desktop\/src-tauri",/d' Cargo.toml
           mkdir -p apps/mobile/android/app/src/main/jniLibs
@@ -159,14 +163,30 @@ jobs:
           path: release-assets
           merge-multiple: true
 
+      - name: List downloaded release assets
+        run: find release-assets -type f | sort
+
       - name: Create GitHub Release with Windows, Linux & Android Installers
         uses: softprops/action-gh-release@v2
         with:
-          generate_release_notes: true
+          name: "SUTRA ${{ github.ref_name }} — Windows, Linux & Android"
+          body: |
+            ### Download SUTRA
+
+            Pick the installer for your device from **Assets** below:
+
+            - **Windows (10 / 11):** Download `SUTRA_*_x64-setup.exe` *(or `.msi`)* and double-click to install.
+            - **Linux (Any Distro):** Download `SUTRA_*_amd64.AppImage`, make it executable (`chmod +x SUTRA*.AppImage`), and launch.
+            - **Linux (Ubuntu / Debian / Mint):** Download `SUTRA_*_amd64.deb` and double-click to install.
+            - **Linux (Fedora / openSUSE):** Download `SUTRA-*.x86_64.rpm` and double-click to install.
+            - **Android (6.0+):** Download `SUTRA-android.apk` on your phone and tap to install.
+
+            > Works 100% offline by default. Turn on **雲 Sync** anytime to sync privately across Windows, Linux, and Android with end-to-end encryption.
+          fail_on_unmatched_files: true
           files: |
-            release-assets/*.exe
-            release-assets/*.msi
-            release-assets/*.AppImage
-            release-assets/*.deb
-            release-assets/*.rpm
-            release-assets/*.apk
+            release-assets/**/*.exe
+            release-assets/**/*.msi
+            release-assets/**/*.AppImage
+            release-assets/**/*.deb
+            release-assets/**/*.rpm
+            release-assets/**/*.apk
