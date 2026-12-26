@@ -158,6 +158,16 @@ mod tests {
         assert_eq!(connect_android["ok"], true, "{connect_android}");
         assert!(connect_android["data"]["applied"].as_u64().unwrap_or(0) >= 3);
 
+        // Verify live WebSocket URL is derived with token for real-time auto-sync
+        let ws_url: Value =
+            serde_json::from_str(&android.call_json("get_sync_ws_url", "{}")).expect("json");
+        assert_eq!(ws_url["ok"], true);
+        let ws_str = ws_url["data"].as_str().expect("ws url");
+        assert!(
+            ws_str.starts_with("ws://") && ws_str.contains("/v1/sync/ws?token="),
+            "unexpected ws url: {ws_str}"
+        );
+
         // Create a new book on Android, sync it up, and verify Desktop pulls it down!
         let created_book: Value = serde_json::from_str(
             &android.call_json(

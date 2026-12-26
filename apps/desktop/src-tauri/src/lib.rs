@@ -456,6 +456,28 @@ fn get_vault_and_sync_status(state: State<'_, AppState>) -> Result<VaultSyncStat
 }
 
 #[tauri::command]
+fn get_sync_ws_url(state: State<'_, AppState>) -> Result<Option<String>, String> {
+    let store = lock_store(&state)?;
+    let server_url = store.get_meta(META_SERVER_URL).map_err(|e| e.to_string())?;
+    let token = store
+        .get_meta(META_ACCESS_TOKEN)
+        .map_err(|e| e.to_string())?;
+    Ok(match (server_url, token) {
+        (Some(base), Some(tok)) => {
+            let ws_base = if let Some(rest) = base.strip_prefix("https://") {
+                format!("wss://{rest}")
+            } else if let Some(rest) = base.strip_prefix("http://") {
+                format!("ws://{rest}")
+            } else {
+                base
+            };
+            Some(format!("{ws_base}/v1/sync/ws?token={tok}"))
+        }
+        _ => None,
+    })
+}
+
+#[tauri::command]
 fn setup_vault_passphrase(
     state: State<'_, AppState>,
     passphrase: String,
@@ -686,6 +708,7 @@ pub fn run() {
             start_drag_window,
             toggle_maximize_window,
             get_vault_and_sync_status,
+            get_sync_ws_url,
             setup_vault_passphrase,
             unlock_vault,
             lock_vault,

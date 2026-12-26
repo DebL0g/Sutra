@@ -227,6 +227,7 @@ impl SutraEngine {
             "add_attachment" | "delete_attachment" | "render_photo_ascii"
             | "render_burn_ritual" => self.dispatch_media(method, payload_json),
             "get_vault_and_sync_status"
+            | "get_sync_ws_url"
             | "setup_vault_passphrase"
             | "unlock_vault"
             | "lock_vault"
@@ -425,6 +426,27 @@ impl SutraEngine {
                 let unlocked = self.lock_vault()?.is_some();
                 let status = build_status(&store, unlocked)?;
                 serde_json::to_value(status).map_err(|e| e.to_string())
+            }
+            "get_sync_ws_url" => {
+                let store = self.lock_store()?;
+                let server_url = store.get_meta(META_SERVER_URL).map_err(|e| e.to_string())?;
+                let token = store
+                    .get_meta(META_ACCESS_TOKEN)
+                    .map_err(|e| e.to_string())?;
+                let ws_url = match (server_url, token) {
+                    (Some(base), Some(tok)) => {
+                        let ws_base = if let Some(rest) = base.strip_prefix("https://") {
+                            format!("wss://{rest}")
+                        } else if let Some(rest) = base.strip_prefix("http://") {
+                            format!("ws://{rest}")
+                        } else {
+                            base
+                        };
+                        Some(format!("{ws_base}/v1/sync/ws?token={tok}"))
+                    }
+                    _ => None,
+                };
+                serde_json::to_value(ws_url).map_err(|e| e.to_string())
             }
             "setup_vault_passphrase" => {
                 let req: PassphraseReq = parse_payload(payload_json)?;
