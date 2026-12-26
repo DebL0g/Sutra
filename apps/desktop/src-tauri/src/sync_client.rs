@@ -131,11 +131,18 @@ pub async fn authenticate_with_server(
     req: &SyncConnectRequest,
 ) -> Result<(String, AuthSessionResponse), String> {
     let base_url = normalize_server_url(&req.server_url)?;
+    let default_device = if cfg!(target_os = "linux") {
+        "SUTRA Linux Desktop"
+    } else if cfg!(target_os = "macos") {
+        "SUTRA macOS Desktop"
+    } else {
+        "SUTRA Windows Desktop"
+    };
     let device_name = req
         .device_name
         .clone()
         .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| "SUTRA Windows Desktop".to_string());
+        .unwrap_or_else(|| default_device.to_string());
 
     let (endpoint, body_json) = if req.mode == "register" {
         (
