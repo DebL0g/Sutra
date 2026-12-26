@@ -440,8 +440,8 @@ class SutraBridge {
     required String entryId,
     required String bookId,
     required String caption,
-    required String artId,
-    String style = 'polaroid',
+    required String blobRef,
+    String? asciiPayload,
   }) async {
     await init();
     if (_native != null) {
@@ -450,8 +450,8 @@ class SutraBridge {
         'kind': 'photo_ascii_polaroid',
         'side': 'left_day',
         'title': caption,
-        'blob_ref': artId,
-        'ascii_payload': style,
+        'blob_ref': blobRef,
+        'ascii_payload': ?asciiPayload,
       }) as Map<String, dynamic>;
       return SutraAttachment.fromJson(raw);
     }
@@ -461,11 +461,26 @@ class SutraBridge {
       kind: 'photo_ascii_polaroid',
       side: 'left_day',
       title: caption,
-      blobRef: artId,
-      asciiPayload: style,
+      blobRef: blobRef,
+      asciiPayload: asciiPayload,
     );
     _appendFallbackAttachment(bookId, entryId, att);
     return att;
+  }
+
+  Future<String?> renderPhotoAscii(String imageBase64, {int width = 58}) async {
+    await init();
+    if (_native != null) {
+      final raw = _native!.call('render_photo_ascii', {
+        'image_base64': imageBase64,
+        'width': width,
+      }) as Map<String, dynamic>;
+      final lines = (raw['lines'] as List<dynamic>? ?? const [])
+          .map((e) => e.toString())
+          .toList();
+      return lines.isEmpty ? null : lines.join('\n');
+    }
+    return null;
   }
 
   Future<SutraAttachment> addVoiceMemo({
@@ -473,6 +488,7 @@ class SutraBridge {
     required String bookId,
     required String title,
     required int durationMs,
+    String? audioDataUri,
   }) async {
     await init();
     if (_native != null) {
@@ -481,6 +497,7 @@ class SutraBridge {
         'kind': 'voice_memo',
         'side': 'left_day',
         'title': title,
+        'blob_ref': ?audioDataUri,
         'duration_ms': durationMs,
       }) as Map<String, dynamic>;
       return SutraAttachment.fromJson(raw);
@@ -491,6 +508,7 @@ class SutraBridge {
       kind: 'voice_memo',
       side: 'left_day',
       title: title,
+      blobRef: audioDataUri,
       durationMs: durationMs,
     );
     _appendFallbackAttachment(bookId, entryId, att);
@@ -534,6 +552,15 @@ class SutraBridge {
       return VaultSyncStatus.fromJson(raw);
     }
     return _mockStatus;
+  }
+
+  Future<String?> getSyncWsUrl() async {
+    await init();
+    if (_native != null) {
+      final raw = _native!.call('get_sync_ws_url', {});
+      return raw as String?;
+    }
+    return null;
   }
 
   Future<({String recoveryKey, VaultSyncStatus status})> setupVaultPassphrase(

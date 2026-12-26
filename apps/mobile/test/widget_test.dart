@@ -33,6 +33,14 @@ void main() {
     expect(find.text('Plum Blossoms at Dusk'), findsOneWidget);
     expect(find.text('Courtyard rain voice memo'), findsOneWidget);
 
+    // 2b. Verify Photo dialog exposes real Camera & Gallery pickers
+    await tester.tap(find.text('+ Photo'));
+    await tester.pumpAndSettle();
+    expect(find.text('📷 Camera'), findsOneWidget);
+    expect(find.text('🖼 Gallery'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+
     // 3. Switch to "How Today Felt" page & press Calm mood chop
     await tester.tap(find.byKey(const Key('tab_how_felt')));
     await tester.pumpAndSettle();

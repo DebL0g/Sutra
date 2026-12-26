@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'bridge/sutra_bridge.dart';
 import 'data/edo_art_catalog.dart';
 import 'models/journal_models.dart';
+import 'services/live_sync_service.dart';
 import 'theme/edo_theme.dart';
 import 'widgets/burn_ritual_sheet.dart';
 import 'widgets/chigaidana_shelf_view.dart';
@@ -67,6 +70,9 @@ class SutraHomeScreen extends StatefulWidget {
 class _SutraHomeScreenState extends State<SutraHomeScreen> {
   late final SutraBridge _bridge;
   late final bool _ownsBridge;
+  late final LiveSyncService _liveSync;
+  Timer? _autoPushTimer;
+  bool _syncingBg = false;
 
   SutraScreenMode _mode = SutraScreenMode.cover;
   bool _loading = true;
@@ -90,15 +96,64 @@ class _SutraHomeScreenState extends State<SutraHomeScreen> {
     super.initState();
     _ownsBridge = widget.bridge == null;
     _bridge = widget.bridge ?? SutraBridge();
+    _liveSync = LiveSyncService(
+      onRemoteDelta: () {
+        if (!_syncingBg &&
+            _vaultStatus.syncConnected &&
+            _vaultStatus.vaultUnlocked) {
+          _runBackgroundSync();
+        }
+      },
+    );
     _bootstrap();
   }
 
   @override
   void dispose() {
+    _autoPushTimer?.cancel();
+    _liveSync.dispose();
     if (_ownsBridge) {
       _bridge.dispose();
     }
     super.dispose();
+  }
+
+  Future<void> _refreshLiveSyncChannel() async {
+    if (_vaultStatus.syncConnected && _vaultStatus.vaultUnlocked) {
+      final wsUrl = await _bridge.getSyncWsUrl();
+      _liveSync.connect(wsUrl);
+    } else {
+      _liveSync.disconnect();
+    }
+  }
+
+  void _scheduleAutoPush() {
+    if (!_vaultStatus.syncConnected || !_vaultStatus.vaultUnlocked) return;
+    _autoPushTimer?.cancel();
+    _autoPushTimer = Timer(const Duration(milliseconds: 1800), () {
+      if (!_syncingBg &&
+          _vaultStatus.syncConnected &&
+          _vaultStatus.vaultUnlocked) {
+        _runBackgroundSync();
+      }
+    });
+  }
+
+  Future<void> _runBackgroundSync() async {
+    if (_syncingBg) return;
+    _syncingBg = true;
+    try {
+      final res = await _bridge.syncNow();
+      if (!mounted) return;
+      setState(() => _vaultStatus = res.status);
+      if (res.applied > 0) {
+        await _reloadData();
+      }
+    } catch (_) {
+      // Retry silently on next edit or manual sync.
+    } finally {
+      _syncingBg = false;
+    }
   }
 
   Future<void> _bootstrap() async {
@@ -140,6 +195,7 @@ class _SutraHomeScreenState extends State<SutraHomeScreen> {
       _vaultStatus = status;
       _loading = false;
     });
+    _refreshLiveSyncChannel();
   }
 
   Future<void> _selectBook(
@@ -201,6 +257,7 @@ class _SutraHomeScreenState extends State<SutraHomeScreen> {
               _mode = SutraScreenMode.cover;
             }
           });
+          _refreshLiveSyncChannel();
         },
         onSyncedDataChanged: _reloadData,
       ),
@@ -437,6 +494,7 @@ class _SutraHomeScreenState extends State<SutraHomeScreen> {
               _entries = next;
               _allCalendarEntries = calendar;
             });
+            _scheduleAutoPush();
           },
           onAddNoteSlip: (text) async {
             if (_entries.isEmpty) return;
@@ -445,22 +503,29 @@ class _SutraHomeScreenState extends State<SutraHomeScreen> {
             final refreshed = await _bridge.listEntries(book.id);
             if (!mounted) return;
             setState(() => _entries = refreshed);
+            _scheduleAutoPush();
           },
-          onAddPhoto: (caption, artId, style) async {
+          onAddPhoto: (caption, blobRef, base64ForAscii, style) async {
             if (_entries.isEmpty) return;
             final entryId = _entries[_activeEntryIndex].entry.id;
+            String? asciiPayload = style;
+            if (style == 'ascii' && base64ForAscii != null) {
+              asciiPayload =
+                  await _bridge.renderPhotoAscii(base64ForAscii) ?? style;
+            }
             await _bridge.addPhotoMemory(
               entryId: entryId,
               bookId: book.id,
               caption: caption,
-              artId: artId,
-              style: style,
+              blobRef: blobRef,
+              asciiPayload: asciiPayload,
             );
             final refreshed = await _bridge.listEntries(book.id);
             if (!mounted) return;
             setState(() => _entries = refreshed);
+            _scheduleAutoPush();
           },
-          onAddVoiceMemo: (title, durationMs) async {
+          onAddVoiceMemo: (title, durationMs, audioDataUri) async {
             if (_entries.isEmpty) return;
             final entryId = _entries[_activeEntryIndex].entry.id;
             await _bridge.addVoiceMemo(
@@ -468,10 +533,12 @@ class _SutraHomeScreenState extends State<SutraHomeScreen> {
               bookId: book.id,
               title: title,
               durationMs: durationMs,
+              audioDataUri: audioDataUri,
             );
             final refreshed = await _bridge.listEntries(book.id);
             if (!mounted) return;
             setState(() => _entries = refreshed);
+            _scheduleAutoPush();
           },
           onDeleteAttachment: (attId) async {
             if (_entries.isEmpty) return;

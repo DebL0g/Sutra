@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../bridge/sutra_bridge.dart';
 import '../models/journal_models.dart';
+import '../services/biometric_vault_service.dart';
 import '../theme/edo_theme.dart';
 
 /// Zero-Knowledge End-to-End Encrypted Sync & Vault Passphrase modal sheet.
@@ -34,6 +35,10 @@ class _VaultSyncSheetState extends State<VaultSyncSheet> {
   String? _error;
   String? _info;
   String? _recoveryKey;
+  final BiometricVaultService _biometrics = BiometricVaultService();
+  bool _biometricSupported = false;
+  bool _biometricEnabled = false;
+  String? _sessionPassphrase;
 
   late final TextEditingController _serverCtrl;
   final _handleCtrl = TextEditingController();
@@ -49,6 +54,43 @@ class _VaultSyncSheetState extends State<VaultSyncSheet> {
     );
     if (_status.vaultInitialized && !_status.vaultUnlocked) {
       _tab = 1;
+    }
+    _checkBiometrics();
+  }
+
+  Future<void> _checkBiometrics() async {
+    final supported = await _biometrics.isSupported();
+    final enabled = await _biometrics.isEnabled();
+    if (!mounted) return;
+    setState(() {
+      _biometricSupported = supported;
+      _biometricEnabled = enabled;
+    });
+  }
+
+  Future<void> _unlockWithBiometrics() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+      _info = null;
+    });
+    try {
+      final saved = await _biometrics.authenticateAndReadPassphrase();
+      if (saved == null) {
+        setState(() => _error = 'Biometric authentication cancelled.');
+        return;
+      }
+      final next = await widget.bridge.unlockVault(saved);
+      setState(() {
+        _status = next;
+        _sessionPassphrase = saved;
+        _info = 'Vault unlocked via Android Biometrics.';
+      });
+      widget.onStatusChanged(_status);
+    } catch (e) {
+      setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -123,6 +165,7 @@ class _VaultSyncSheetState extends State<VaultSyncSheet> {
           await widget.bridge.setupVaultPassphrase(_passphraseCtrl.text);
       setState(() {
         _status = res.status;
+        _sessionPassphrase = _passphraseCtrl.text;
         _recoveryKey = res.recoveryKey;
         _info = 'Vault initialized with Argon2id + XChaCha20-Poly1305.';
       });
@@ -144,6 +187,7 @@ class _VaultSyncSheetState extends State<VaultSyncSheet> {
       final next = await widget.bridge.unlockVault(_passphraseCtrl.text);
       setState(() {
         _status = next;
+        _sessionPassphrase = _passphraseCtrl.text;
         _info = 'Vault unlocked.';
       });
       widget.onStatusChanged(_status);
@@ -518,6 +562,57 @@ class _VaultSyncSheetState extends State<VaultSyncSheet> {
               fontSize: 12.5,
             ),
           ),
+          if (_biometricSupported) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: EdoColors.washiWarm,
+                border: Border.all(color: EdoColors.sumi),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '指紋 Biometric Quick Unlock (Fingerprint / Face)',
+                      style: TextStyle(
+                        fontFamily: widget.fontSpec.bodyFamily,
+                        color: EdoColors.sumi,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ),
+                  Switch(
+                    value: _biometricEnabled,
+                    onChanged: (val) async {
+                      if (val) {
+                        final secret = _sessionPassphrase ?? _passphraseCtrl.text;
+                        if (secret.trim().isEmpty) {
+                          setState(() => _error = 'Re-enter passphrase once to enroll biometrics.');
+                          return;
+                        }
+                        final ok = await _biometrics.enableWithPassphrase(secret);
+                        if (mounted) {
+                          setState(() {
+                            _biometricEnabled = ok;
+                            if (ok) _info = 'Biometric quick unlock enabled.';
+                          });
+                        }
+                      } else {
+                        await _biometrics.disable();
+                        if (mounted) {
+                          setState(() {
+                            _biometricEnabled = false;
+                            _info = 'Biometric quick unlock disabled.';
+                          });
+                        }
+                      }
+                    },
+                  ),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 12),
           FilledButton(
             key: const Key('vault_lock_now_btn'),
@@ -535,6 +630,21 @@ class _VaultSyncSheetState extends State<VaultSyncSheet> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (_status.vaultInitialized && _biometricEnabled) ...[
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: EdoColors.indigoSilk,
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              shape: const RoundedRectangleBorder(),
+            ),
+            onPressed: _busy ? null : _unlockWithBiometrics,
+            child: Text(
+              '指紋 Unlock with Fingerprint / Face',
+              style: TextStyle(fontFamily: widget.fontSpec.bodyFamily),
+            ),
+          ),
+          const SizedBox(height: 10),
+        ],
         _LabeledInput(
           label: _status.vaultInitialized
               ? 'Enter Vault Passphrase to Unlock'

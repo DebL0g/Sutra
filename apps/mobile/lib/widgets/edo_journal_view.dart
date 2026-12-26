@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
@@ -6,6 +7,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../data/edo_art_catalog.dart';
 import '../models/journal_models.dart';
+import '../services/photo_picker_service.dart';
+import '../services/voice_audio_service.dart';
 import '../theme/edo_theme.dart';
 
 /// Mobile tactile page-turn journal:
@@ -30,8 +33,14 @@ class EdoJournalView extends StatefulWidget {
   final VoidCallback onCreateEntry;
   final ValueChanged<SpreadEntry> onSaveEntry;
   final ValueChanged<String> onAddNoteSlip;
-  final void Function(String caption, String artId, String style) onAddPhoto;
-  final void Function(String title, int durationMs) onAddVoiceMemo;
+  final Future<void> Function(
+    String caption,
+    String blobRef,
+    String? base64ForAscii,
+    String style,
+  ) onAddPhoto;
+  final void Function(String title, int durationMs, String? audioDataUri)
+      onAddVoiceMemo;
   final ValueChanged<String> onDeleteAttachment;
   final VoidCallback onOpenBurnRitual;
 
@@ -70,6 +79,8 @@ class _EdoJournalViewState extends State<EdoJournalView>
   late TextEditingController _dayCtrl;
   late TextEditingController _truthCtrl;
   late final AnimationController _stampCtrl;
+  final PhotoPickerService _photoPicker = PhotoPickerService();
+  final VoiceAudioService _voiceAudio = VoiceAudioService();
 
   double _pageOffset = 0.0;
   int _activeSide = 0;
@@ -120,6 +131,7 @@ class _EdoJournalViewState extends State<EdoJournalView>
   @override
   void dispose() {
     _voicePlayTimer?.cancel();
+    _voiceAudio.dispose();
     _stampCtrl.dispose();
     _pageController.dispose();
     _titleCtrl.dispose();
@@ -164,18 +176,30 @@ class _EdoJournalViewState extends State<EdoJournalView>
     );
   }
 
-  void _toggleVoicePlayback(String voiceId) {
+  void _toggleVoicePlayback(SutraAttachment voice) {
     HapticFeedback.selectionClick();
-    if (_playingVoiceId == voiceId) {
+    if (_playingVoiceId == voice.id) {
       _voicePlayTimer?.cancel();
+      _voiceAudio.stopPlayback();
       setState(() => _playingVoiceId = null);
       return;
     }
     _voicePlayTimer?.cancel();
     setState(() {
-      _playingVoiceId = voiceId;
+      _playingVoiceId = voice.id;
       _voiceTick = 0;
     });
+    if (voice.blobRef != null && voice.blobRef!.startsWith('data:audio')) {
+      _voiceAudio.playDataUri(
+        voice.blobRef!,
+        onComplete: () {
+          if (mounted && _playingVoiceId == voice.id) {
+            _voicePlayTimer?.cancel();
+            setState(() => _playingVoiceId = null);
+          }
+        },
+      );
+    }
     _voicePlayTimer = Timer.periodic(const Duration(milliseconds: 220), (t) {
       if (!mounted) {
         t.cancel();
@@ -183,8 +207,9 @@ class _EdoJournalViewState extends State<EdoJournalView>
       }
       setState(() {
         _voiceTick++;
-        if (_voiceTick >= 24) {
+        if (_voiceTick >= 28) {
           _playingVoiceId = null;
+          _voiceAudio.stopPlayback();
           t.cancel();
         }
       });
@@ -313,6 +338,9 @@ class _EdoJournalViewState extends State<EdoJournalView>
     final capCtrl = TextEditingController(text: 'Quiet evening moment');
     var selectedArt = kEdoArtworks[1].id;
     var style = 'polaroid';
+    String? pickedDataUri;
+    String? pickedBase64;
+    String? pickedName;
 
     showDialog<void>(
       context: context,
@@ -334,6 +362,67 @@ class _EdoJournalViewState extends State<EdoJournalView>
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                // Real Android Camera & Gallery buttons
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: EdoColors.sumi,
+                          side: const BorderSide(color: EdoColors.sumi),
+                          shape: const RoundedRectangleBorder(),
+                        ),
+                        onPressed: () async {
+                          final picked =
+                              await _photoPicker.pickPhoto(fromCamera: true);
+                          if (picked != null && ctx.mounted) {
+                            setModalState(() {
+                              pickedDataUri = picked.dataUri;
+                              pickedBase64 = picked.base64Raw;
+                              pickedName = picked.filename;
+                            });
+                          }
+                        },
+                        child: const Text('📷 Camera'),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: EdoColors.sumi,
+                          side: const BorderSide(color: EdoColors.sumi),
+                          shape: const RoundedRectangleBorder(),
+                        ),
+                        onPressed: () async {
+                          final picked =
+                              await _photoPicker.pickPhoto(fromCamera: false);
+                          if (picked != null && ctx.mounted) {
+                            setModalState(() {
+                              pickedDataUri = picked.dataUri;
+                              pickedBase64 = picked.base64Raw;
+                              pickedName = picked.filename;
+                            });
+                          }
+                        },
+                        child: const Text('🖼 Gallery'),
+                      ),
+                    ),
+                  ],
+                ),
+                if (pickedName != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(
+                      'Selected photo: $pickedName (renders via Rust ASCII engine)',
+                      style: TextStyle(
+                        fontFamily: widget.fontSpec.bodyFamily,
+                        color: EdoColors.vermilion,
+                        fontSize: 11,
+                      ),
+                    ),
+                  ),
+                const SizedBox(height: 8),
                 TextField(
                   controller: capCtrl,
                   decoration: const InputDecoration(
@@ -345,36 +434,56 @@ class _EdoJournalViewState extends State<EdoJournalView>
                   spacing: 6,
                   children: const ['polaroid', 'ascii', 'ink_wash'].map((s) {
                     return ChoiceChip(
-                      label: Text(s == 'ink_wash' ? 'Ink Wash' : s.toUpperCase()),
+                      label:
+                          Text(s == 'ink_wash' ? 'Ink Wash' : s.toUpperCase()),
                       selected: style == s,
                       onSelected: (_) => setModalState(() => style = s),
                     );
                   }).toList(),
                 ),
                 const SizedBox(height: 10),
+                Text(
+                  'Or pick from Edo Film Roll:',
+                  style: TextStyle(
+                    fontFamily: widget.fontSpec.bodyFamily,
+                    color: EdoColors.sumiMuted,
+                    fontSize: 11,
+                  ),
+                ),
+                const SizedBox(height: 6),
                 SizedBox(
                   height: 76,
-                  child: ListView(
+                  width: 280,
+                  child: SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
-                    children: kEdoArtworks.take(8).map((art) {
-                      final active = art.id == selectedArt;
-                      return GestureDetector(
-                        onTap: () => setModalState(() => selectedArt = art.id),
-                        child: Container(
-                          width: 90,
-                          margin: const EdgeInsets.only(right: 6),
-                          decoration: BoxDecoration(
-                            border: Border.all(
-                              color: active
-                                  ? EdoColors.vermilion
-                                  : EdoColors.sumi,
-                              width: active ? 2.2 : 1,
+                    child: Row(
+                      children: kEdoArtworks.take(8).map((art) {
+                        final active =
+                            pickedDataUri == null && art.id == selectedArt;
+                        return GestureDetector(
+                          onTap: () => setModalState(() {
+                            pickedDataUri = null;
+                            pickedBase64 = null;
+                            pickedName = null;
+                            selectedArt = art.id;
+                          }),
+                          child: Container(
+                            width: 90,
+                            margin: const EdgeInsets.only(right: 6),
+                            decoration: BoxDecoration(
+                              border: Border.all(
+                                color: active
+                                    ? EdoColors.vermilion
+                                    : EdoColors.sumi,
+                                width: active ? 2.2 : 1,
+                              ),
                             ),
+                            child:
+                                Image.asset(art.thumbAsset, fit: BoxFit.cover),
                           ),
-                          child: Image.asset(art.thumbAsset, fit: BoxFit.cover),
-                        ),
-                      );
-                    }).toList(),
+                        );
+                      }).toList(),
+                    ),
                   ),
                 ),
               ],
@@ -387,15 +496,16 @@ class _EdoJournalViewState extends State<EdoJournalView>
             ),
             FilledButton(
               style: FilledButton.styleFrom(backgroundColor: EdoColors.sumi),
-              onPressed: () {
-                widget.onAddPhoto(
+              onPressed: () async {
+                Navigator.of(ctx).pop();
+                await widget.onAddPhoto(
                   capCtrl.text.trim().isEmpty
                       ? 'Photo memory'
                       : capCtrl.text.trim(),
-                  selectedArt,
+                  pickedDataUri ?? selectedArt,
+                  pickedBase64,
                   style,
                 );
-                Navigator.of(ctx).pop();
               },
               child: const Text('Pin Photo'),
             ),
@@ -406,9 +516,11 @@ class _EdoJournalViewState extends State<EdoJournalView>
   }
 
   void _promptAddVoiceMemo() {
-    final titleCtrl = TextEditingController(text: 'Late night voice reflection');
+    final titleCtrl =
+        TextEditingController(text: 'Late night voice reflection');
     var seconds = 18;
     var recording = false;
+    String? recordedAudioUri;
     Timer? recTimer;
 
     showDialog<void>(
@@ -444,13 +556,22 @@ class _EdoJournalViewState extends State<EdoJournalView>
                       backgroundColor:
                           recording ? EdoColors.vermilion : EdoColors.sumi,
                     ),
-                    onPressed: () {
+                    onPressed: () async {
                       if (recording) {
                         recTimer?.cancel();
-                        setModalState(() => recording = false);
+                        final uri = await _voiceAudio.stopRecordingAsDataUri();
+                        if (ctx.mounted) {
+                          setModalState(() {
+                            recording = false;
+                            recordedAudioUri = uri;
+                          });
+                        }
                       } else {
+                        await _voiceAudio.startRecording();
+                        if (!ctx.mounted) return;
                         setModalState(() {
                           recording = true;
+                          recordedAudioUri = null;
                           seconds = 1;
                         });
                         recTimer =
@@ -463,15 +584,15 @@ class _EdoJournalViewState extends State<EdoJournalView>
                         });
                       }
                     },
-                    child: Text(recording ? '■ Stop' : '● Record'),
+                    child: Text(recording ? '■ Stop Mic' : '● Record Mic'),
                   ),
                   const SizedBox(width: 12),
                   Text(
-                    '0:${seconds.toString().padLeft(2, '0')}',
+                    '${recordedAudioUri != null ? 'Ready · ' : ''}0:${seconds.toString().padLeft(2, '0')}',
                     style: TextStyle(
                       fontFamily: widget.fontSpec.uiFamily,
                       color: EdoColors.sumi,
-                      fontSize: 13,
+                      fontSize: 12,
                     ),
                   ),
                 ],
@@ -480,23 +601,28 @@ class _EdoJournalViewState extends State<EdoJournalView>
           ),
           actions: [
             TextButton(
-              onPressed: () {
+              onPressed: () async {
                 recTimer?.cancel();
-                Navigator.of(ctx).pop();
+                if (recording) await _voiceAudio.stopRecordingAsDataUri();
+                if (ctx.mounted) Navigator.of(ctx).pop();
               },
               child: const Text('Cancel'),
             ),
             FilledButton(
               style: FilledButton.styleFrom(backgroundColor: EdoColors.sumi),
-              onPressed: () {
+              onPressed: () async {
                 recTimer?.cancel();
+                if (recording) {
+                  recordedAudioUri = await _voiceAudio.stopRecordingAsDataUri();
+                }
                 widget.onAddVoiceMemo(
                   titleCtrl.text.trim().isEmpty
                       ? 'Voice reflection'
                       : titleCtrl.text.trim(),
                   seconds * 1000,
+                  recordedAudioUri,
                 );
-                Navigator.of(ctx).pop();
+                if (ctx.mounted) Navigator.of(ctx).pop();
               },
               child: const Text('Pin Voice Slip'),
             ),
@@ -1061,7 +1187,41 @@ class _EdoJournalViewState extends State<EdoJournalView>
             spacing: 10,
             runSpacing: 10,
             children: photos.map((photo) {
+              final isRealPhoto =
+                  photo.blobRef != null && photo.blobRef!.startsWith('data:image');
+              final isRenderedAscii =
+                  photo.asciiPayload != null && photo.asciiPayload!.contains('\n');
               final art = artworkById(photo.blobRef ?? 'crimson_cat');
+              Widget photoFace;
+              if (isRenderedAscii) {
+                photoFace = Container(
+                  color: EdoColors.sumi,
+                  padding: const EdgeInsets.all(3),
+                  child: FittedBox(
+                    fit: BoxFit.contain,
+                    child: Text(
+                      photo.asciiPayload!,
+                      style: const TextStyle(
+                        fontFamily: 'monospace',
+                        color: EdoColors.washi,
+                        fontSize: 5,
+                        height: 1.0,
+                      ),
+                    ),
+                  ),
+                );
+              } else if (isRealPhoto) {
+                final rawB64 = photo.blobRef!.split(',').last;
+                photoFace = Image.memory(
+                  base64Decode(rawB64),
+                  fit: BoxFit.cover,
+                );
+              } else {
+                photoFace = Image.asset(
+                  art.thumbAsset,
+                  fit: BoxFit.cover,
+                );
+              }
               return Transform.rotate(
                 angle: -0.02,
                 child: Container(
@@ -1087,10 +1247,7 @@ class _EdoJournalViewState extends State<EdoJournalView>
                           decoration: BoxDecoration(
                             border: Border.all(color: EdoColors.sumi),
                           ),
-                          child: Image.asset(
-                            art.thumbAsset,
-                            fit: BoxFit.cover,
-                          ),
+                          child: photoFace,
                         ),
                       ),
                       const SizedBox(height: 4),
@@ -1148,7 +1305,7 @@ class _EdoJournalViewState extends State<EdoJournalView>
               child: Row(
                 children: [
                   InkWell(
-                    onTap: () => _toggleVoicePlayback(voice.id),
+                    onTap: () => _toggleVoicePlayback(voice),
                     child: Container(
                       width: 24,
                       height: 24,
