@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/journal_models.dart';
@@ -64,6 +65,97 @@ class _KoyomiCalendarViewState extends State<KoyomiCalendarView> {
     return kMoodChops.firstWhere(
       (m) => m.emotionKind == kind,
       orElse: () => kMoodChops[3],
+    );
+  }
+
+  String _buildMarkdownArchive() {
+    final buf = StringBuffer()
+      ..writeln('# SUTRA (सूत्र / 経) — Journal Archive')
+      ..writeln('Exported: ${DateTime.now().toIso8601String()}')
+      ..writeln();
+    for (final book in widget.books) {
+      buf.writeln('## ${book.sealInscription} ${book.title}');
+      if (book.subtitle.isNotEmpty) buf.writeln('_${book.subtitle}_');
+      buf.writeln();
+      final entries = widget.allEntries
+          .where((i) => i.book.id == book.id && i.bundle.entry.burnedAt == null);
+      for (final item in entries) {
+        final e = item.bundle.entry;
+        if (e.isSealedCapsule) {
+          buf.writeln('### ${e.entryDate} — 封 ${e.title.isEmpty ? "Sealed Time Capsule" : e.title}');
+          buf.writeln('_Sealed until ${(e.timeCapsuleUnlockAt ?? '').split('T').first}_');
+          buf.writeln();
+          continue;
+        }
+        final mood = _moodForEntry(e);
+        buf.writeln('### ${e.entryDate} — ${e.title.isEmpty ? "Untitled Leaf" : e.title} (${mood.kanji} ${mood.label})');
+        if (e.tags.isNotEmpty) {
+          buf.writeln('Tags: ${e.tags.map((t) => '#$t').join(' ')}');
+        }
+        if (e.dayNarrative.trim().isNotEmpty) {
+          buf.writeln('\n**The Day:**\n${e.dayNarrative.trim()}');
+        }
+        if (e.truthNarrative.trim().isNotEmpty) {
+          buf.writeln('\n**How Today Felt:**\n${e.truthNarrative.trim()}');
+        }
+        buf.writeln();
+      }
+    }
+    return buf.toString();
+  }
+
+  void _openExportDialog() {
+    final md = _buildMarkdownArchive();
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: EdoColors.washi,
+        shape: const RoundedRectangleBorder(
+          side: BorderSide(color: EdoColors.sumi, width: 1.6),
+        ),
+        title: Text(
+          'Export Markdown Archive',
+          style: TextStyle(
+            fontFamily: widget.fontSpec.displayFamily,
+            color: EdoColors.sumi,
+          ),
+        ),
+        content: SizedBox(
+          width: 300,
+          height: 220,
+          child: Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: const Color(0xFFFFFDF8),
+              border: Border.all(color: EdoColors.washiLine),
+            ),
+            child: SingleChildScrollView(
+              child: SelectableText(
+                md,
+                style: TextStyle(
+                  fontFamily: widget.fontSpec.bodyFamily,
+                  color: EdoColors.sumi,
+                  fontSize: 11,
+                ),
+              ),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Close'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: EdoColors.sumi),
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: md));
+              Navigator.of(ctx).pop();
+            },
+            child: const Text('Copy Full .md'),
+          ),
+        ],
+      ),
     );
   }
 
@@ -708,6 +800,24 @@ class _KoyomiCalendarViewState extends State<KoyomiCalendarView> {
                           ),
                         ),
                       ),
+                    const SizedBox(height: 10),
+                    OutlinedButton(
+                      key: const Key('koyomi_export_btn'),
+                      style: OutlinedButton.styleFrom(
+                        backgroundColor: EdoColors.washiWarm,
+                        foregroundColor: EdoColors.sumi,
+                        side: const BorderSide(color: EdoColors.sumi),
+                        shape: const RoundedRectangleBorder(),
+                      ),
+                      onPressed: _openExportDialog,
+                      child: Text(
+                        '↓ Export Full Markdown Archive (.md)',
+                        style: TextStyle(
+                          fontFamily: widget.fontSpec.bodyFamily,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ),
                   ],
                 ),
               ),

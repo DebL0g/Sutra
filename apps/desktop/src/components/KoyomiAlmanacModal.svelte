@@ -33,6 +33,90 @@
   let capsuleDays = $state(30);
   let capsuleBookId = $state('');
   let busy = $state(false);
+  let exportNotice = $state<string | null>(null);
+
+  function buildMarkdownExport(): string {
+    const lines: string[] = [
+      '# SUTRA (सूत्र / 経) — Journal Archive',
+      `Exported: ${new Date().toISOString()}`,
+      '',
+    ];
+    for (const b of books) {
+      const bookItems = items.filter((i) => i.book.id === b.id && !i.bundle.entry.burned_at);
+      lines.push(`## ${b.seal_inscription} ${b.title}`);
+      if (b.subtitle) lines.push(`_${b.subtitle}_`);
+      lines.push('');
+      for (const item of bookItems) {
+        const e = item.bundle.entry;
+        if (isSealed(item.bundle)) {
+          lines.push(`### ${e.entry_date} — 封 ${e.title || 'Sealed Time Capsule'}`);
+          lines.push(`_Sealed until ${e.time_capsule_unlock_at?.slice(0, 10)}_`);
+          lines.push('');
+          continue;
+        }
+        const mood = moodFromEmotions(e.emotions);
+        lines.push(`### ${e.entry_date} — ${e.title || 'Untitled Leaf'} (${mood.kanji} ${mood.label})`);
+        if (e.tags.length > 0) lines.push(`Tags: ${e.tags.map((t) => `#${t}`).join(' ')}`);
+        if (e.day_narrative.trim()) {
+          lines.push('');
+          lines.push('**The Day:**');
+          lines.push(e.day_narrative.trim());
+        }
+        if (e.truth_narrative.trim()) {
+          lines.push('');
+          lines.push('**How Today Felt:**');
+          lines.push(e.truth_narrative.trim());
+        }
+        const notes = item.bundle.attachments.filter((a) => a.kind === 'margin_note');
+        for (const n of notes) {
+          lines.push(`> Note: ${n.ascii_payload || n.title}`);
+        }
+        lines.push('');
+      }
+    }
+    return lines.join('\n');
+  }
+
+  function downloadFile(filename: string, content: string, mime: string): void {
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    exportNotice = `Exported ${filename}`;
+    setTimeout(() => {
+      exportNotice = null;
+    }, 3200);
+  }
+
+  function exportMarkdown(): void {
+    const stamp = new Date().toISOString().slice(0, 10);
+    downloadFile(`sutra-journal-${stamp}.md`, buildMarkdownExport(), 'text/markdown;charset=utf-8');
+  }
+
+  function exportJsonBackup(): void {
+    const stamp = new Date().toISOString().slice(0, 10);
+    const payload = {
+      app: 'SUTRA',
+      exported_at: new Date().toISOString(),
+      books,
+      entries: items
+        .filter((i) => !i.bundle.entry.burned_at && !isSealed(i.bundle))
+        .map((i) => ({
+          book_title: i.book.title,
+          ...i.bundle,
+        })),
+    };
+    downloadFile(
+      `sutra-backup-${stamp}.json`,
+      JSON.stringify(payload, null, 2),
+      'application/json;charset=utf-8',
+    );
+  }
 
   $effect(() => {
     if (books.length > 0 && !capsuleBookId) {
@@ -303,6 +387,21 @@
                   <span class="k-cap-stamp" aria-hidden="true">封</span>
                 </div>
               {/each}
+            {/if}
+          </div>
+
+          <div class="k-export-box">
+            <strong>Export &amp; Own Your Journal</strong>
+            <div class="k-export-btns">
+              <button type="button" class="k-exp-btn" onclick={exportMarkdown}>
+                ↓ Markdown (.md)
+              </button>
+              <button type="button" class="k-exp-btn" onclick={exportJsonBackup}>
+                ↓ JSON Backup
+              </button>
+            </div>
+            {#if exportNotice}
+              <small class="k-exp-ok">✓ {exportNotice}</small>
             {/if}
           </div>
         </section>
@@ -664,5 +763,45 @@
     font-family: var(--font-brush);
     font-size: 1rem;
     flex-shrink: 0;
+  }
+
+  .k-export-box {
+    margin-top: auto;
+    padding-top: 12px;
+    border-top: 1.2px dashed #cbbba0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .k-export-box strong {
+    font-family: var(--font-brush);
+    font-size: 0.92rem;
+    font-weight: 500;
+  }
+
+  .k-export-btns {
+    display: flex;
+    gap: 8px;
+  }
+
+  .k-exp-btn {
+    flex: 1;
+    border: 1.3px solid #18120e;
+    background: #faf3e4;
+    color: #18120e;
+    padding: 6px 8px;
+    font-size: 0.74rem;
+    cursor: pointer;
+  }
+
+  .k-exp-btn:hover {
+    background: #18120e;
+    color: #f6efe0;
+  }
+
+  .k-exp-ok {
+    font-size: 0.72rem;
+    color: #2f6b55;
   }
 </style>
