@@ -1,7 +1,7 @@
 name: sutra_mobile
 description: "SUTRA (सूत्र / 経) — Android 120fps Edo HD-2D Ink Journal & E2EE Sync Companion"
 publish_to: 'none'
-version: 0.1.0+1
+version: 0.1.1+2
 
 environment:
   sdk: ^3.14.4

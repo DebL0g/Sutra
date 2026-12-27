@@ -6,4 +6,4 @@ compatibility_date = "2026-01-01"
 binding = "DB"
 database_name = "sutra-sync-db"
 # Run `npx wrangler d1 create sutra-sync-db` once and paste the returned database_id below:
-database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+database_id = "29a6b73e-f78f-4f48-bc2c-6d9d4d4db758"

@@ -30,7 +30,7 @@
 
   let tab = $state<'sync' | 'vault'>('sync');
   let authMode = $state<'register' | 'login'>('register');
-  let serverUrl = $state('http://127.0.0.1:8787');
+  let serverUrl = $state('https://sutra-sync.sutra-sync-worker.workers.dev');
   let accountHandle = $state('');
   let accountPassword = $state('');
   let vaultPassphrase = $state('');
@@ -288,7 +288,7 @@
           >
             <label>
               <span>SUTRA Sync Server URL</span>
-              <input type="url" bind:value={serverUrl} placeholder="http://127.0.0.1:8787" required />
+              <input type="url" bind:value={serverUrl} placeholder="https://sutra-sync.sutra-sync-worker.workers.dev" required />
             </label>
             <div class="vs-grid">
               <label>

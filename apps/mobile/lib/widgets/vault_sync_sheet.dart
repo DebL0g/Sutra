@@ -50,7 +50,7 @@ class _VaultSyncSheetState extends State<VaultSyncSheet> {
     super.initState();
     _status = widget.initialStatus;
     _serverCtrl = TextEditingController(
-      text: _status.serverUrl ?? 'http://10.0.2.2:8787',
+      text: _status.serverUrl ?? 'https://sutra-sync.sutra-sync-worker.workers.dev',
     );
     if (_status.vaultInitialized && !_status.vaultUnlocked) {
       _tab = 1;
