@@ -4,7 +4,7 @@
 
 # 経 Sutra
 
-An offline-first Edo-style ink journal for Windows, Linux, and Android. Sutra includes 15 colored ASCII book covers, 5 bundled Japanese fonts, mood stamps, photo and voice memories, and optional end-to-end encrypted sync.
+An Edo-style ink journal for Windows, Linux, and Android. Sutra includes 15 colored ASCII book covers, 5 bundled Japanese fonts, mood stamps, photo and voice memories, and optional end-to-end encrypted sync.
 
 [![Release](https://img.shields.io/badge/Release-v0.1.0-c84b31?style=flat-square)](https://github.com/DebL0g/Sutra/releases/latest)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20%7C%20Android-5b7a8c?style=flat-square)](#download)
