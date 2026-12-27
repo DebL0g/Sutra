@@ -76,8 +76,12 @@ class _SutraHomeScreenState extends State<SutraHomeScreen> {
 
   SutraScreenMode _mode = SutraScreenMode.cover;
   bool _loading = true;
+  String? _fatalError;
   bool _moonlit = false;
   InkFontPreset _fontPreset = InkFontPreset.brushInk;
+
+  bool get _isVaultLocked =>
+      _vaultStatus.vaultInitialized && !_vaultStatus.vaultUnlocked;
 
   List<SutraBook> _books = const [];
   SutraBook? _activeBook;
@@ -157,23 +161,43 @@ class _SutraHomeScreenState extends State<SutraHomeScreen> {
   }
 
   Future<void> _bootstrap() async {
-    await _bridge.init();
-    await _reloadData();
+    try {
+      await _bridge.init();
+      await _reloadData();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _fatalError = e.toString().replaceFirst('Bad state: ', '');
+        _loading = false;
+      });
+    }
   }
 
-  Future<void> _reloadData() async {
+  Future<void> _reloadData({String? preserveEntryId}) async {
     final books = await _bridge.listBooks();
     final status = await _bridge.getVaultStatus();
-    final calendar = await _bridge.listAllCalendarEntries();
-    if (books.isEmpty) {
+    final locked = status.vaultInitialized && !status.vaultUnlocked;
+    if (locked || books.isEmpty) {
       if (mounted) {
         setState(() {
           _books = books;
-          _allCalendarEntries = calendar;
+          _activeBook = books.isNotEmpty
+              ? (_activeBook != null
+                  ? books.firstWhere(
+                      (b) => b.id == _activeBook!.id,
+                      orElse: () => books.first,
+                    )
+                  : books.first)
+              : null;
+          _entries = const [];
+          _allCalendarEntries = const [];
+          _activeEntryIndex = 0;
           _vaultStatus = status;
+          if (locked) _mode = SutraScreenMode.cover;
           _loading = false;
         });
       }
+      _refreshLiveSyncChannel();
       return;
     }
 
@@ -184,14 +208,23 @@ class _SutraHomeScreenState extends State<SutraHomeScreen> {
           )
         : books.first;
 
+    final currentEntryId = preserveEntryId ??
+        (_entries.isNotEmpty && _activeEntryIndex < _entries.length
+            ? _entries[_activeEntryIndex].entry.id
+            : null);
+
     final entries = await _bridge.listEntries(selected.id);
     if (!mounted) return;
+    var nextIdx = entries.isEmpty ? 0 : entries.length - 1;
+    if (currentEntryId != null) {
+      final found = entries.indexWhere((e) => e.entry.id == currentEntryId);
+      if (found >= 0) nextIdx = found;
+    }
     setState(() {
       _books = books;
       _activeBook = selected;
       _entries = entries;
-      _allCalendarEntries = calendar;
-      _activeEntryIndex = entries.isEmpty ? 0 : entries.length - 1;
+      _activeEntryIndex = nextIdx;
       _vaultStatus = status;
       _loading = false;
     });
@@ -203,6 +236,10 @@ class _SutraHomeScreenState extends State<SutraHomeScreen> {
     bool openImmediately = false,
     String? targetEntryId,
   }) async {
+    if (_isVaultLocked) {
+      _openVaultSyncSheet();
+      return;
+    }
     final entries = await _bridge.listEntries(book.id);
     if (!mounted) return;
     var nextIdx = entries.isEmpty ? 0 : entries.length - 1;
@@ -215,16 +252,16 @@ class _SutraHomeScreenState extends State<SutraHomeScreen> {
       _entries = entries;
       _activeEntryIndex = nextIdx;
       if (openImmediately) {
-        if (_vaultStatus.vaultInitialized && !_vaultStatus.vaultUnlocked) {
-          _openVaultSyncSheet();
-        } else {
-          _mode = SutraScreenMode.journal;
-        }
+        _mode = SutraScreenMode.journal;
       }
     });
   }
 
   Future<void> _openKoyomi() async {
+    if (_isVaultLocked) {
+      _openVaultSyncSheet();
+      return;
+    }
     final calendar = await _bridge.listAllCalendarEntries();
     if (!mounted) return;
     setState(() {
@@ -233,8 +270,16 @@ class _SutraHomeScreenState extends State<SutraHomeScreen> {
     });
   }
 
+  void _openShelf() {
+    if (_isVaultLocked) {
+      _openVaultSyncSheet();
+      return;
+    }
+    setState(() => _mode = SutraScreenMode.shelf);
+  }
+
   void _handleOpenBook() {
-    if (_vaultStatus.vaultInitialized && !_vaultStatus.vaultUnlocked) {
+    if (_isVaultLocked) {
       _openVaultSyncSheet();
       return;
     }
@@ -251,13 +296,22 @@ class _SutraHomeScreenState extends State<SutraHomeScreen> {
         initialStatus: _vaultStatus,
         fontSpec: _fontSpec,
         onStatusChanged: (status) {
+          final wasLocked = _isVaultLocked;
+          final nowLocked = status.vaultInitialized && !status.vaultUnlocked;
           setState(() {
             _vaultStatus = status;
-            if (status.vaultInitialized && !status.vaultUnlocked) {
+            if (nowLocked) {
+              _entries = const [];
+              _allCalendarEntries = const [];
+              _activeEntryIndex = 0;
               _mode = SutraScreenMode.cover;
             }
           });
-          _refreshLiveSyncChannel();
+          if (wasLocked && !nowLocked) {
+            _reloadData();
+          } else {
+            _refreshLiveSyncChannel();
+          }
         },
         onSyncedDataChanged: _reloadData,
       ),
@@ -265,6 +319,10 @@ class _SutraHomeScreenState extends State<SutraHomeScreen> {
   }
 
   void _openSearchSheet() {
+    if (_isVaultLocked) {
+      _openVaultSyncSheet();
+      return;
+    }
     final queryCtrl = TextEditingController();
     var hits = <SearchHit>[];
 
@@ -346,6 +404,7 @@ class _SutraHomeScreenState extends State<SutraHomeScreen> {
                         return InkWell(
                           onTap: () async {
                             Navigator.of(ctx).pop();
+                            if (_books.isEmpty) return;
                             final book = _books.firstWhere(
                               (b) => b.id == hit.bookId,
                               orElse: () => _books.first,
@@ -396,12 +455,13 @@ class _SutraHomeScreenState extends State<SutraHomeScreen> {
           ),
         ),
       ),
-    );
+    ).whenComplete(queryCtrl.dispose);
   }
 
   Future<void> _openBurnRitual() async {
     if (_activeBook == null || _entries.isEmpty) return;
-    final current = _entries[_activeEntryIndex].entry;
+    final safeIdx = _activeEntryIndex.clamp(0, _entries.length - 1);
+    final current = _entries[safeIdx].entry;
     await showModalBottomSheet<bool>(
       context: context,
       backgroundColor: Colors.transparent,
@@ -411,6 +471,7 @@ class _SutraHomeScreenState extends State<SutraHomeScreen> {
         onConfirmBurn: () async {
           await _bridge.burnEntry(current.id, _activeBook!.id, hardWipe: true);
           await _reloadData();
+          _scheduleAutoPush();
         },
       ),
     );
@@ -430,11 +491,63 @@ class _SutraHomeScreenState extends State<SutraHomeScreen> {
       body: Hd2dAtmosphere(
         moonlit: _moonlit,
         animate: widget.animateAtmosphere,
-        child: _loading || _activeBook == null
-            ? const Center(
-                child: CircularProgressIndicator(color: EdoColors.lanternAmber),
+        child: _fatalError != null
+            ? Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: EdoColors.washi,
+                      border: Border.all(color: EdoColors.vermilion, width: 2),
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          'Storage Error',
+                          style: TextStyle(
+                            fontFamily: _fontSpec.displayFamily,
+                            color: EdoColors.vermilion,
+                            fontSize: 18,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          _fatalError!,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontFamily: _fontSpec.bodyFamily,
+                            color: EdoColors.sumi,
+                            fontSize: 13,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               )
-            : _buildActiveScreen(_activeBook!),
+            : _loading
+                ? const Center(
+                    child: CircularProgressIndicator(
+                        color: EdoColors.lanternAmber),
+                  )
+                : _activeBook == null
+                    ? Center(
+                        child: FilledButton(
+                          style: FilledButton.styleFrom(
+                              backgroundColor: EdoColors.sumi),
+                          onPressed: () async {
+                            await _bridge.createBook(
+                              title: 'Daily Chronicle',
+                              subtitle: 'Ink & Quiet Reflection',
+                            );
+                            await _reloadData();
+                          },
+                          child: const Text('Bind Your First Volume'),
+                        ),
+                      )
+                    : _buildActiveScreen(_activeBook!),
       ),
     );
   }
@@ -450,24 +563,26 @@ class _SutraHomeScreenState extends State<SutraHomeScreen> {
           vaultStatus: _vaultStatus,
           animate: widget.animateAtmosphere,
           onOpenBook: _handleOpenBook,
-          onOpenShelf: () => setState(() => _mode = SutraScreenMode.shelf),
+          onOpenShelf: _openShelf,
           onOpenKoyomi: _openKoyomi,
           onOpenSync: _openVaultSyncSheet,
           onSelectArtwork: (art) => setState(() => _bookArt[book.id] = art),
         );
 
       case SutraScreenMode.journal:
+        final safeIdx =
+            _entries.isEmpty ? 0 : _activeEntryIndex.clamp(0, _entries.length - 1);
         final currentId =
-            _entries.isNotEmpty ? _entries[_activeEntryIndex].entry.id : '';
+            _entries.isNotEmpty ? _entries[safeIdx].entry.id : '';
         return EdoJournalView(
           book: book,
           entries: _entries,
-          activeIndex: _activeEntryIndex,
+          activeIndex: safeIdx,
           entryArtwork: _artForEntry(currentId, book),
           fontSpec: _fontSpec,
           vaultStatus: _vaultStatus,
           onCloseBook: () => setState(() => _mode = SutraScreenMode.cover),
-          onOpenShelf: () => setState(() => _mode = SutraScreenMode.shelf),
+          onOpenShelf: _openShelf,
           onOpenKoyomi: _openKoyomi,
           onOpenSync: _openVaultSyncSheet,
           onChangeFont: (preset) => setState(() => _fontPreset = preset),
@@ -475,39 +590,41 @@ class _SutraHomeScreenState extends State<SutraHomeScreen> {
           onSelectEntryIndex: (i) => setState(() => _activeEntryIndex = i),
           onCreateEntry: () async {
             final created = await _bridge.createEntry(book.id);
-            final calendar = await _bridge.listAllCalendarEntries();
-            if (!mounted) return;
+            if (!mounted || _activeBook?.id != book.id) return;
             setState(() {
               _entries = [..._entries, created];
-              _allCalendarEntries = calendar;
               _activeEntryIndex = _entries.length - 1;
             });
+            _scheduleAutoPush();
           },
           onSaveEntry: (entry) async {
             final saved = await _bridge.saveEntry(entry);
-            final calendar = await _bridge.listAllCalendarEntries();
-            if (!mounted) return;
+            if (!mounted || _activeBook?.id != book.id) return;
             setState(() {
               final next = List<SpreadBundle>.from(_entries);
               final idx = next.indexWhere((b) => b.entry.id == saved.entry.id);
               if (idx >= 0) next[idx] = saved;
               _entries = next;
-              _allCalendarEntries = calendar;
             });
             _scheduleAutoPush();
           },
           onAddNoteSlip: (text) async {
             if (_entries.isEmpty) return;
-            final entryId = _entries[_activeEntryIndex].entry.id;
+            final entryId = _entries[safeIdx].entry.id;
             await _bridge.addNoteSlip(entryId, book.id, text);
             final refreshed = await _bridge.listEntries(book.id);
-            if (!mounted) return;
-            setState(() => _entries = refreshed);
+            if (!mounted || _activeBook?.id != book.id) return;
+            setState(() {
+              _entries = refreshed;
+              _activeEntryIndex = refreshed.isEmpty
+                  ? 0
+                  : _activeEntryIndex.clamp(0, refreshed.length - 1);
+            });
             _scheduleAutoPush();
           },
           onAddPhoto: (caption, blobRef, base64ForAscii, style) async {
             if (_entries.isEmpty) return;
-            final entryId = _entries[_activeEntryIndex].entry.id;
+            final entryId = _entries[safeIdx].entry.id;
             String? asciiPayload = style;
             if (style == 'ascii' && base64ForAscii != null) {
               asciiPayload =
@@ -521,13 +638,18 @@ class _SutraHomeScreenState extends State<SutraHomeScreen> {
               asciiPayload: asciiPayload,
             );
             final refreshed = await _bridge.listEntries(book.id);
-            if (!mounted) return;
-            setState(() => _entries = refreshed);
+            if (!mounted || _activeBook?.id != book.id) return;
+            setState(() {
+              _entries = refreshed;
+              _activeEntryIndex = refreshed.isEmpty
+                  ? 0
+                  : _activeEntryIndex.clamp(0, refreshed.length - 1);
+            });
             _scheduleAutoPush();
           },
           onAddVoiceMemo: (title, durationMs, audioDataUri) async {
             if (_entries.isEmpty) return;
-            final entryId = _entries[_activeEntryIndex].entry.id;
+            final entryId = _entries[safeIdx].entry.id;
             await _bridge.addVoiceMemo(
               entryId: entryId,
               bookId: book.id,
@@ -536,17 +658,28 @@ class _SutraHomeScreenState extends State<SutraHomeScreen> {
               audioDataUri: audioDataUri,
             );
             final refreshed = await _bridge.listEntries(book.id);
-            if (!mounted) return;
-            setState(() => _entries = refreshed);
+            if (!mounted || _activeBook?.id != book.id) return;
+            setState(() {
+              _entries = refreshed;
+              _activeEntryIndex = refreshed.isEmpty
+                  ? 0
+                  : _activeEntryIndex.clamp(0, refreshed.length - 1);
+            });
             _scheduleAutoPush();
           },
           onDeleteAttachment: (attId) async {
             if (_entries.isEmpty) return;
-            final entryId = _entries[_activeEntryIndex].entry.id;
+            final entryId = _entries[safeIdx].entry.id;
             await _bridge.deleteAttachment(attId, entryId, book.id);
             final refreshed = await _bridge.listEntries(book.id);
-            if (!mounted) return;
-            setState(() => _entries = refreshed);
+            if (!mounted || _activeBook?.id != book.id) return;
+            setState(() {
+              _entries = refreshed;
+              _activeEntryIndex = refreshed.isEmpty
+                  ? 0
+                  : _activeEntryIndex.clamp(0, refreshed.length - 1);
+            });
+            _scheduleAutoPush();
           },
           onOpenBurnRitual: _openBurnRitual,
         );
@@ -574,6 +707,7 @@ class _SutraHomeScreenState extends State<SutraHomeScreen> {
             );
             await _reloadData();
             await _selectBook(created, openImmediately: true);
+            _scheduleAutoPush();
           },
         );
 
@@ -596,7 +730,8 @@ class _SutraHomeScreenState extends State<SutraHomeScreen> {
               body: body,
               daysAhead: daysAhead,
             );
-            await _reloadData();
+            await _openKoyomi();
+            _scheduleAutoPush();
           },
         );
     }

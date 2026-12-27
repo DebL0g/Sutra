@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -8,10 +9,11 @@ import 'package:record/record.dart';
 
 /// Real microphone voice recorder & playback service for Voice Memo Scroll Slips.
 /// Encodes recorded `.m4a` clips as compact `data:audio/mp4;base64,...` data URIs so they
-/// sync end-to-end encrypted inside `attachment.blobRef` between Android and Windows Desktop.
+/// sync end-to-end encrypted inside `attachment.blobRef` between Android and Desktop.
 class VoiceAudioService {
   final AudioRecorder _recorder = AudioRecorder();
   final AudioPlayer _player = AudioPlayer();
+  StreamSubscription<void>? _completeSub;
   String? _activeRecordingPath;
 
   Future<bool> startRecording() async {
@@ -58,20 +60,30 @@ class VoiceAudioService {
 
   Future<void> playDataUri(String dataUri, {VoidCallback? onComplete}) async {
     try {
+      await _completeSub?.cancel();
+      _completeSub = null;
       await _player.stop();
       final commaIdx = dataUri.indexOf(',');
       if (commaIdx < 0) return;
       final bytes = base64Decode(dataUri.substring(commaIdx + 1));
       if (onComplete != null) {
-        _player.onPlayerComplete.first.then((_) => onComplete());
+        _completeSub = _player.onPlayerComplete.listen((_) {
+          _completeSub?.cancel();
+          _completeSub = null;
+          onComplete();
+        });
       }
       await _player.play(BytesSource(bytes));
     } catch (_) {
-      // Fallback to visual waveform playback in environments without audio sink.
+      await _completeSub?.cancel();
+      _completeSub = null;
+      onComplete?.call();
     }
   }
 
   Future<void> stopPlayback() async {
+    await _completeSub?.cancel();
+    _completeSub = null;
     try {
       await _player.stop();
     } catch (_) {
@@ -80,6 +92,8 @@ class VoiceAudioService {
   }
 
   Future<void> dispose() async {
+    await _completeSub?.cancel();
+    _completeSub = null;
     try {
       await _recorder.dispose();
     } catch (_) {}

@@ -74,7 +74,8 @@ class _ChigaidanaShelfViewState extends State<ChigaidanaShelfView>
     super.dispose();
   }
 
-  SutraBook get _focusedBook {
+  SutraBook? get _focusedBook {
+    if (widget.books.isEmpty) return null;
     for (final b in widget.books) {
       if (b.id == _focusedBookId) return b;
     }
@@ -138,24 +139,59 @@ class _ChigaidanaShelfViewState extends State<ChigaidanaShelfView>
             style: FilledButton.styleFrom(backgroundColor: EdoColors.sumi),
             onPressed: () async {
               final title = titleCtrl.text.trim();
+              final subtitle = subCtrl.text.trim();
+              final seal = sealCtrl.text.trim();
               if (title.isEmpty) return;
               Navigator.of(ctx).pop();
-              await widget.onBindNewVolume(
-                title,
-                subCtrl.text.trim(),
-                sealCtrl.text.trim(),
-              );
+              await widget.onBindNewVolume(title, subtitle, seal);
             },
             child: const Text('Bind Volume'),
           ),
         ],
       ),
-    );
+    ).whenComplete(() {
+      titleCtrl.dispose();
+      subCtrl.dispose();
+      sealCtrl.dispose();
+    });
   }
 
   @override
   Widget build(BuildContext context) {
     final focused = _focusedBook;
+    if (focused == null) {
+      return SafeArea(
+        child: Center(
+          child: Container(
+            margin: const EdgeInsets.all(20),
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(
+              color: EdoColors.washi,
+              border: Border.all(color: EdoColors.sumi, width: 1.5),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'No bound volumes on the shelf yet.',
+                  style: TextStyle(
+                    fontFamily: widget.fontSpec.displayFamily,
+                    color: EdoColors.sumi,
+                    fontSize: 16,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                FilledButton(
+                  style: FilledButton.styleFrom(backgroundColor: EdoColors.sumi),
+                  onPressed: _openBindDialog,
+                  child: const Text('+ Bind First Volume'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
     final art = widget.bookArtMap[focused.id] ??
         defaultArtworkForBook(focused.sortOrder);
 

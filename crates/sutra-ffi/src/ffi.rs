@@ -88,7 +88,9 @@ pub unsafe extern "C" fn sutra_call(
 #[no_mangle]
 pub unsafe extern "C" fn sutra_free_string(ptr: *mut c_char) {
     if !ptr.is_null() {
-        drop(CString::from_raw(ptr));
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            drop(CString::from_raw(ptr));
+        }));
     }
 }
 
@@ -99,6 +101,8 @@ pub unsafe extern "C" fn sutra_free_string(ptr: *mut c_char) {
 #[no_mangle]
 pub unsafe extern "C" fn sutra_close(handle: *mut SutraHandle) {
     if !handle.is_null() {
-        drop(Box::from_raw(handle));
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            drop(Box::from_raw(handle));
+        }));
     }
 }

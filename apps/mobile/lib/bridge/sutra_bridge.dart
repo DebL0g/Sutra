@@ -188,7 +188,9 @@ class SutraBridge {
               entryId: 'entry-2',
               kind: 'margin_note',
               side: 'left_day',
-              title: 'Note to self: steep hojicha for only 45 seconds next time.',
+              title: 'ochre',
+              asciiPayload:
+                  'Note to self: steep hojicha for only 45 seconds next time.',
             ),
           ],
         ),
@@ -205,7 +207,7 @@ class SutraBridge {
   Future<List<SutraBook>> listBooks() async {
     await init();
     if (_native != null) {
-      final raw = _native!.call('list_books', {}) as List<dynamic>;
+      final raw = await _native!.call('list_books', {}) as List<dynamic>;
       return raw
           .map((e) => SutraBook.fromJson(e as Map<String, dynamic>))
           .toList();
@@ -222,7 +224,7 @@ class SutraBridge {
   }) async {
     await init();
     if (_native != null) {
-      final raw = _native!.call('create_book', {
+      final raw = await _native!.call('create_book', {
         'title': title,
         'subtitle': subtitle,
         'theme': theme,
@@ -265,7 +267,7 @@ class SutraBridge {
     await init();
     if (_native != null) {
       final raw =
-          _native!.call('list_entries', {'book_id': bookId}) as List<dynamic>;
+          await _native!.call('list_entries', {'book_id': bookId}) as List<dynamic>;
       return raw
           .map((e) => SpreadBundle.fromJson(e as Map<String, dynamic>))
           .toList();
@@ -290,7 +292,7 @@ class SutraBridge {
   Future<SpreadBundle> createEntry(String bookId, {String? entryDate}) async {
     await init();
     if (_native != null) {
-      final raw = _native!.call('create_entry', {
+      final raw = await _native!.call('create_entry', {
         'book_id': bookId,
         'entry_date': ?entryDate,
       }) as Map<String, dynamic>;
@@ -339,7 +341,7 @@ class SutraBridge {
     await init();
     if (_native != null) {
       final raw =
-          _native!.call('save_entry', entry.toJson()) as Map<String, dynamic>;
+          await _native!.call('save_entry', entry.toJson()) as Map<String, dynamic>;
       return SpreadBundle.fromJson(raw);
     }
     final list =
@@ -362,7 +364,7 @@ class SutraBridge {
     final q = query.trim();
     if (q.isEmpty) return const [];
     if (_native != null) {
-      final raw = _native!.call('search_entries', {'query': q, 'limit': 25})
+      final raw = await _native!.call('search_entries', {'query': q, 'limit': 25})
           as List<dynamic>;
       return raw
           .map((e) => SearchHit.fromJson(e as Map<String, dynamic>))
@@ -401,7 +403,7 @@ class SutraBridge {
       {bool hardWipe = true}) async {
     await init();
     if (_native != null) {
-      final raw = _native!.call('burn_entry', {
+      final raw = await _native!.call('burn_entry', {
         'entry_id': entryId,
         'hard_wipe': hardWipe,
       }) as Map<String, dynamic>;
@@ -417,11 +419,12 @@ class SutraBridge {
       String entryId, String bookId, String text) async {
     await init();
     if (_native != null) {
-      final raw = _native!.call('add_attachment', {
+      final raw = await _native!.call('add_attachment', {
         'entry_id': entryId,
         'kind': 'margin_note',
         'side': 'left_day',
-        'title': text,
+        'title': 'ochre',
+        'ascii_payload': text,
       }) as Map<String, dynamic>;
       return SutraAttachment.fromJson(raw);
     }
@@ -430,7 +433,8 @@ class SutraBridge {
       entryId: entryId,
       kind: 'margin_note',
       side: 'left_day',
-      title: text,
+      title: 'ochre',
+      asciiPayload: text,
     );
     _appendFallbackAttachment(bookId, entryId, att);
     return att;
@@ -445,7 +449,7 @@ class SutraBridge {
   }) async {
     await init();
     if (_native != null) {
-      final raw = _native!.call('add_attachment', {
+      final raw = await _native!.call('add_attachment', {
         'entry_id': entryId,
         'kind': 'photo_ascii_polaroid',
         'side': 'left_day',
@@ -471,7 +475,7 @@ class SutraBridge {
   Future<String?> renderPhotoAscii(String imageBase64, {int width = 58}) async {
     await init();
     if (_native != null) {
-      final raw = _native!.call('render_photo_ascii', {
+      final raw = await _native!.call('render_photo_ascii', {
         'image_base64': imageBase64,
         'width': width,
       }) as Map<String, dynamic>;
@@ -492,7 +496,7 @@ class SutraBridge {
   }) async {
     await init();
     if (_native != null) {
-      final raw = _native!.call('add_attachment', {
+      final raw = await _native!.call('add_attachment', {
         'entry_id': entryId,
         'kind': 'voice_memo',
         'side': 'left_day',
@@ -530,7 +534,7 @@ class SutraBridge {
       String attachmentId, String entryId, String bookId) async {
     await init();
     if (_native != null) {
-      _native!.call('delete_attachment', {'attachment_id': attachmentId});
+      await _native!.call('delete_attachment', {'attachment_id': attachmentId});
       return;
     }
     final list = List<SpreadBundle>.from(_entriesByBook[bookId] ?? const []);
@@ -548,7 +552,7 @@ class SutraBridge {
     await init();
     if (_native != null) {
       final raw =
-          _native!.call('get_vault_and_sync_status', {}) as Map<String, dynamic>;
+          await _native!.call('get_vault_and_sync_status', {}) as Map<String, dynamic>;
       return VaultSyncStatus.fromJson(raw);
     }
     return _mockStatus;
@@ -557,7 +561,7 @@ class SutraBridge {
   Future<String?> getSyncWsUrl() async {
     await init();
     if (_native != null) {
-      final raw = _native!.call('get_sync_ws_url', {});
+      final raw = await _native!.call('get_sync_ws_url', {});
       return raw as String?;
     }
     return null;
@@ -568,7 +572,7 @@ class SutraBridge {
   ) async {
     await init();
     if (_native != null) {
-      final raw = _native!
+      final raw = await _native!
               .call('setup_vault_passphrase', {'passphrase': passphrase})
           as Map<String, dynamic>;
       return (
@@ -598,14 +602,21 @@ class SutraBridge {
     );
   }
 
-  Future<VaultSyncStatus> unlockVault(String passphrase) async {
+  Future<VaultSyncStatus> unlockVault(
+    String passphrase, {
+    bool useRecoveryKey = false,
+  }) async {
     await init();
     if (_native != null) {
-      final raw = _native!.call('unlock_vault', {'passphrase': passphrase})
-          as Map<String, dynamic>;
+      final raw = await _native!.call('unlock_vault', {
+        'passphrase': passphrase,
+        'use_recovery_key': useRecoveryKey,
+      }) as Map<String, dynamic>;
       return VaultSyncStatus.fromJson(raw);
     }
-    if (_mockPassphrase != null && passphrase != _mockPassphrase) {
+    if (!useRecoveryKey &&
+        _mockPassphrase != null &&
+        passphrase != _mockPassphrase) {
       throw Exception('Incorrect vault passphrase');
     }
     _mockStatus = VaultSyncStatus(
@@ -625,7 +636,7 @@ class SutraBridge {
   Future<VaultSyncStatus> lockVault() async {
     await init();
     if (_native != null) {
-      final raw = _native!.call('lock_vault', {}) as Map<String, dynamic>;
+      final raw = await _native!.call('lock_vault', {}) as Map<String, dynamic>;
       return VaultSyncStatus.fromJson(raw);
     }
     _mockStatus = VaultSyncStatus(
@@ -652,7 +663,7 @@ class SutraBridge {
   }) async {
     await init();
     if (_native != null) {
-      final raw = _native!.call('connect_sync_account', {
+      final raw = await _native!.call('connect_sync_account', {
         'server_url': serverUrl,
         'account_handle': accountHandle,
         'account_password': accountPassword,
@@ -694,7 +705,7 @@ class SutraBridge {
   Future<SyncRunResult> syncNow() async {
     await init();
     if (_native != null) {
-      final raw = _native!.call('sync_now', {}) as Map<String, dynamic>;
+      final raw = await _native!.call('sync_now', {}) as Map<String, dynamic>;
       return SyncRunResult.fromJson(raw);
     }
     _mockStatus = VaultSyncStatus(
@@ -720,7 +731,7 @@ class SutraBridge {
   Future<VaultSyncStatus> disconnectSync() async {
     await init();
     if (_native != null) {
-      final raw = _native!.call('disconnect_sync', {}) as Map<String, dynamic>;
+      final raw = await _native!.call('disconnect_sync', {}) as Map<String, dynamic>;
       return VaultSyncStatus.fromJson(raw);
     }
     _mockStatus = VaultSyncStatus(

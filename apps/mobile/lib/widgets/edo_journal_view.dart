@@ -81,6 +81,8 @@ class _EdoJournalViewState extends State<EdoJournalView>
   late final AnimationController _stampCtrl;
   final PhotoPickerService _photoPicker = PhotoPickerService();
   final VoiceAudioService _voiceAudio = VoiceAudioService();
+  final Map<String, Uint8List?> _decodedPhotoCache = {};
+  Timer? _saveDebounce;
 
   double _pageOffset = 0.0;
   int _activeSide = 0;
@@ -90,8 +92,40 @@ class _EdoJournalViewState extends State<EdoJournalView>
   Timer? _voicePlayTimer;
   int _voiceTick = 0;
 
-  SpreadBundle? get _bundle =>
-      widget.entries.isEmpty ? null : widget.entries[widget.activeIndex];
+  SpreadBundle? get _bundle => widget.entries.isEmpty
+      ? null
+      : widget.entries[widget.activeIndex.clamp(0, widget.entries.length - 1)];
+
+  bool get _isEntryReadOnly {
+    final e = _bundle?.entry;
+    return e == null || e.isSealedCapsule || e.burnedAt != null;
+  }
+
+  static String _formatSeconds(int totalSeconds) {
+    final safe = totalSeconds < 0 ? 0 : totalSeconds;
+    final mins = safe ~/ 60;
+    final rem = safe % 60;
+    return '$mins:${rem.toString().padLeft(2, '0')}';
+  }
+
+  Uint8List? _decodePhotoBytes(String attachmentId, String dataUri) {
+    if (_decodedPhotoCache.containsKey(attachmentId)) {
+      return _decodedPhotoCache[attachmentId];
+    }
+    try {
+      final commaIdx = dataUri.indexOf(',');
+      if (commaIdx < 0) {
+        _decodedPhotoCache[attachmentId] = null;
+        return null;
+      }
+      final bytes = base64Decode(dataUri.substring(commaIdx + 1));
+      _decodedPhotoCache[attachmentId] = bytes;
+      return bytes;
+    } catch (_) {
+      _decodedPhotoCache[attachmentId] = null;
+      return null;
+    }
+  }
 
   @override
   void initState() {
@@ -118,9 +152,16 @@ class _EdoJournalViewState extends State<EdoJournalView>
     super.didUpdateWidget(oldWidget);
     final oldId = oldWidget.entries.isEmpty
         ? null
-        : oldWidget.entries[oldWidget.activeIndex].entry.id;
+        : oldWidget.entries[
+                oldWidget.activeIndex.clamp(0, oldWidget.entries.length - 1)]
+            .entry
+            .id;
     final newId = _bundle?.entry.id;
     if (oldId != newId) {
+      if (_saveDebounce != null) {
+        _saveDebounce?.cancel();
+        _saveDebounce = null;
+      }
       _titleCtrl.text = _bundle?.entry.title ?? '';
       _dayCtrl.text = _bundle?.entry.dayNarrative ?? '';
       _truthCtrl.text = _bundle?.entry.truthNarrative ?? '';
@@ -130,6 +171,11 @@ class _EdoJournalViewState extends State<EdoJournalView>
 
   @override
   void dispose() {
+    if (_saveDebounce != null) {
+      _saveDebounce?.cancel();
+      _saveDebounce = null;
+      _commitEditsNow();
+    }
     _voicePlayTimer?.cancel();
     _voiceAudio.dispose();
     _stampCtrl.dispose();
@@ -140,12 +186,26 @@ class _EdoJournalViewState extends State<EdoJournalView>
     super.dispose();
   }
 
-  void _commitEdits({
+  void _scheduleCommitEdits() {
+    if (_isEntryReadOnly) return;
+    if (_savedBadge) {
+      setState(() => _savedBadge = false);
+    }
+    _saveDebounce?.cancel();
+    _saveDebounce = Timer(const Duration(milliseconds: 350), () {
+      _saveDebounce = null;
+      _commitEditsNow();
+    });
+  }
+
+  void _commitEditsNow({
     List<EmotionWeight>? emotions,
     List<String>? tags,
   }) {
     final current = _bundle?.entry;
-    if (current == null) return;
+    if (current == null || current.isSealedCapsule || current.burnedAt != null) {
+      return;
+    }
     final updated = current.copyWith(
       title: _titleCtrl.text,
       dayNarrative: _dayCtrl.text,
@@ -153,8 +213,19 @@ class _EdoJournalViewState extends State<EdoJournalView>
       emotions: emotions,
       tags: tags,
     );
-    setState(() => _savedBadge = true);
+    if (mounted) {
+      setState(() => _savedBadge = true);
+    }
     widget.onSaveEntry(updated);
+  }
+
+  void _commitEdits({
+    List<EmotionWeight>? emotions,
+    List<String>? tags,
+  }) {
+    _saveDebounce?.cancel();
+    _saveDebounce = null;
+    _commitEditsNow(emotions: emotions, tags: tags);
   }
 
   void _jumpToSide(int side) {
@@ -168,11 +239,18 @@ class _EdoJournalViewState extends State<EdoJournalView>
   }
 
   void _stampMood(MoodChopSpec chop) {
+    if (_isEntryReadOnly) return;
     HapticFeedback.mediumImpact();
     setState(() => _justStampedMood = chop.emotionKind);
     _stampCtrl.forward(from: 0);
     _commitEdits(
-      emotions: [EmotionWeight(kind: chop.emotionKind, intensity: 80)],
+      emotions: [
+        EmotionWeight(
+          kind: chop.emotionKind,
+          intensity: 80,
+          label: chop.label,
+        ),
+      ],
     );
   }
 
@@ -189,7 +267,9 @@ class _EdoJournalViewState extends State<EdoJournalView>
       _playingVoiceId = voice.id;
       _voiceTick = 0;
     });
-    if (voice.blobRef != null && voice.blobRef!.startsWith('data:audio')) {
+    final hasRealAudio =
+        voice.blobRef != null && voice.blobRef!.startsWith('data:audio');
+    if (hasRealAudio) {
       _voiceAudio.playDataUri(
         voice.blobRef!,
         onComplete: () {
@@ -207,7 +287,7 @@ class _EdoJournalViewState extends State<EdoJournalView>
       }
       setState(() {
         _voiceTick++;
-        if (_voiceTick >= 28) {
+        if (!hasRealAudio && _voiceTick >= 28) {
           _playingVoiceId = null;
           _voiceAudio.stopPlayback();
           t.cancel();
@@ -516,11 +596,13 @@ class _EdoJournalViewState extends State<EdoJournalView>
   }
 
   void _promptAddVoiceMemo() {
+    if (_isEntryReadOnly) return;
     final titleCtrl =
         TextEditingController(text: 'Late night voice reflection');
     var seconds = 18;
     var recording = false;
     String? recordedAudioUri;
+    String? micErr;
     Timer? recTimer;
 
     showDialog<void>(
@@ -567,9 +649,16 @@ class _EdoJournalViewState extends State<EdoJournalView>
                           });
                         }
                       } else {
-                        await _voiceAudio.startRecording();
+                        final started = await _voiceAudio.startRecording();
                         if (!ctx.mounted) return;
+                        if (!started) {
+                          setModalState(() {
+                            micErr = 'Microphone permission denied or unavailable.';
+                          });
+                          return;
+                        }
                         setModalState(() {
+                          micErr = null;
                           recording = true;
                           recordedAudioUri = null;
                           seconds = 1;
@@ -588,7 +677,7 @@ class _EdoJournalViewState extends State<EdoJournalView>
                   ),
                   const SizedBox(width: 12),
                   Text(
-                    '${recordedAudioUri != null ? 'Ready · ' : ''}0:${seconds.toString().padLeft(2, '0')}',
+                    '${recordedAudioUri != null ? 'Ready · ' : ''}${_formatSeconds(seconds)}',
                     style: TextStyle(
                       fontFamily: widget.fontSpec.uiFamily,
                       color: EdoColors.sumi,
@@ -597,13 +686,27 @@ class _EdoJournalViewState extends State<EdoJournalView>
                   ),
                 ],
               ),
+              if (micErr != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  micErr!,
+                  style: TextStyle(
+                    fontFamily: widget.fontSpec.bodyFamily,
+                    color: EdoColors.vermilion,
+                    fontSize: 11.5,
+                  ),
+                ),
+              ],
             ],
           ),
           actions: [
             TextButton(
               onPressed: () async {
                 recTimer?.cancel();
-                if (recording) await _voiceAudio.stopRecordingAsDataUri();
+                if (recording) {
+                  recording = false;
+                  await _voiceAudio.stopRecordingAsDataUri();
+                }
                 if (ctx.mounted) Navigator.of(ctx).pop();
               },
               child: const Text('Cancel'),
@@ -613,6 +716,7 @@ class _EdoJournalViewState extends State<EdoJournalView>
               onPressed: () async {
                 recTimer?.cancel();
                 if (recording) {
+                  recording = false;
                   recordedAudioUri = await _voiceAudio.stopRecordingAsDataUri();
                 }
                 widget.onAddVoiceMemo(
@@ -629,7 +733,14 @@ class _EdoJournalViewState extends State<EdoJournalView>
           ],
         ),
       ),
-    );
+    ).whenComplete(() async {
+      recTimer?.cancel();
+      if (recording) {
+        recording = false;
+        await _voiceAudio.stopRecordingAsDataUri();
+      }
+      titleCtrl.dispose();
+    });
   }
 
   void _showFontPicker() {
@@ -1134,54 +1245,93 @@ class _EdoJournalViewState extends State<EdoJournalView>
         ),
         const SizedBox(height: 12),
 
-        // Entry Title
-        TextField(
-          controller: _titleCtrl,
-          onChanged: (_) => _commitEdits(),
-          style: TextStyle(
-            fontFamily: widget.fontSpec.displayFamily,
-            color: EdoColors.sumi,
-            fontSize: 21,
-          ),
-          decoration: InputDecoration(
-            hintText: 'Title this leaf...',
-            hintStyle: TextStyle(
+        if (bundle.entry.isSealedCapsule || bundle.entry.burnedAt != null)
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: EdoColors.sumi,
+              border: Border.all(color: EdoColors.brass, width: 1.5),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  bundle.entry.burnedAt != null
+                      ? '火 Leaf Released to Ash'
+                      : '封 Sealed Time Capsule',
+                  style: TextStyle(
+                    fontFamily: widget.fontSpec.displayFamily,
+                    color: EdoColors.lanternAmber,
+                    fontSize: 18,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  bundle.entry.burnedAt != null
+                      ? 'This entry was released in the Impermanence Burn Ritual.'
+                      : '${bundle.entry.title.isEmpty ? "Sealed Future Letter" : bundle.entry.title}\nUnlocks on ${(bundle.entry.timeCapsuleUnlockAt ?? "").split("T").first}.',
+                  style: TextStyle(
+                    fontFamily: widget.fontSpec.bodyFamily,
+                    color: EdoColors.washi,
+                    fontSize: 13,
+                    height: 1.5,
+                  ),
+                ),
+              ],
+            ),
+          )
+        else ...[
+          // Entry Title
+          TextField(
+            controller: _titleCtrl,
+            onChanged: (_) => _scheduleCommitEdits(),
+            style: TextStyle(
               fontFamily: widget.fontSpec.displayFamily,
-              color: EdoColors.sumiMuted,
+              color: EdoColors.sumi,
+              fontSize: 21,
             ),
-            isDense: true,
-            border: const UnderlineInputBorder(
-              borderSide: BorderSide(color: EdoColors.washiLine),
+            decoration: InputDecoration(
+              hintText: 'Title this leaf...',
+              hintStyle: TextStyle(
+                fontFamily: widget.fontSpec.displayFamily,
+                color: EdoColors.sumiMuted,
+              ),
+              isDense: true,
+              border: const UnderlineInputBorder(
+                borderSide: BorderSide(color: EdoColors.washiLine),
+              ),
             ),
           ),
-        ),
-        const SizedBox(height: 8),
+          const SizedBox(height: 8),
 
-        // Narrative Body on Warm Washi
-        TextField(
-          controller: _dayCtrl,
-          onChanged: (_) => _commitEdits(),
-          maxLines: null,
-          minLines: 4,
-          style: TextStyle(
-            fontFamily: widget.fontSpec.bodyFamily,
-            color: EdoColors.sumi,
-            fontSize: 14.5,
-            height: 1.6,
-          ),
-          decoration: InputDecoration(
-            hintText:
-                'What happened today? Write slowly, like ink drying on paper...',
-            hintStyle: TextStyle(
+          // Narrative Body on Warm Washi
+          TextField(
+            controller: _dayCtrl,
+            onChanged: (_) => _scheduleCommitEdits(),
+            maxLines: null,
+            minLines: 4,
+            style: TextStyle(
               fontFamily: widget.fontSpec.bodyFamily,
-              color: EdoColors.sumiMuted,
+              color: EdoColors.sumi,
+              fontSize: 14.5,
+              height: 1.6,
             ),
-            border: InputBorder.none,
+            decoration: InputDecoration(
+              hintText:
+                  'What happened today? Write slowly, like ink drying on paper...',
+              hintStyle: TextStyle(
+                fontFamily: widget.fontSpec.bodyFamily,
+                color: EdoColors.sumiMuted,
+              ),
+              border: InputBorder.none,
+            ),
           ),
-        ),
+        ],
 
         // Photo Memory Polaroid Cards
-        if (photos.isNotEmpty) ...[
+        if (photos.isNotEmpty &&
+            !bundle.entry.isSealedCapsule &&
+            bundle.entry.burnedAt == null) ...[
           const SizedBox(height: 8),
           Wrap(
             spacing: 10,
@@ -1191,6 +1341,7 @@ class _EdoJournalViewState extends State<EdoJournalView>
                   photo.blobRef != null && photo.blobRef!.startsWith('data:image');
               final isRenderedAscii =
                   photo.asciiPayload != null && photo.asciiPayload!.contains('\n');
+              final isInkWash = photo.asciiPayload == 'ink_wash';
               final art = artworkById(photo.blobRef ?? 'crimson_cat');
               Widget photoFace;
               if (isRenderedAscii) {
@@ -1211,15 +1362,28 @@ class _EdoJournalViewState extends State<EdoJournalView>
                   ),
                 );
               } else if (isRealPhoto) {
-                final rawB64 = photo.blobRef!.split(',').last;
-                photoFace = Image.memory(
-                  base64Decode(rawB64),
-                  fit: BoxFit.cover,
-                );
+                final decodedBytes = _decodePhotoBytes(photo.id, photo.blobRef!);
+                photoFace = decodedBytes != null
+                    ? Image.memory(decodedBytes, fit: BoxFit.cover)
+                    : const Center(
+                        child: Icon(Icons.broken_image_outlined,
+                            color: EdoColors.sumiMuted),
+                      );
               } else {
                 photoFace = Image.asset(
                   art.thumbAsset,
                   fit: BoxFit.cover,
+                );
+              }
+              if (isInkWash) {
+                photoFace = ColorFiltered(
+                  colorFilter: const ColorFilter.matrix([
+                    0.33, 0.59, 0.11, 0, 0,
+                    0.33, 0.59, 0.11, 0, 0,
+                    0.33, 0.59, 0.11, 0, 0,
+                    0, 0, 0, 0.92, 0,
+                  ]),
+                  child: photoFace,
                 );
               }
               return Transform.rotate(
@@ -1289,7 +1453,7 @@ class _EdoJournalViewState extends State<EdoJournalView>
           ...voices.map((voice) {
             final playing = _playingVoiceId == voice.id;
             final secs = ((voice.durationMs ?? 24000) / 1000).round();
-            final durStr = '0:${secs.toString().padLeft(2, '0')}';
+            final durStr = _formatSeconds(secs);
             return Container(
               margin: const EdgeInsets.only(bottom: 8),
               padding: const EdgeInsets.fromLTRB(9, 7, 6, 7),
@@ -1403,7 +1567,10 @@ class _EdoJournalViewState extends State<EdoJournalView>
                 children: [
                   Expanded(
                     child: Text(
-                      note.title,
+                      (note.asciiPayload != null &&
+                              note.asciiPayload!.trim().isNotEmpty)
+                          ? note.asciiPayload!
+                          : note.title,
                       style: TextStyle(
                         fontFamily: widget.fontSpec.bodyFamily,
                         color: EdoColors.sumi,
@@ -1432,13 +1599,29 @@ class _EdoJournalViewState extends State<EdoJournalView>
   }
 
   Widget _buildHowFeltPage(SpreadBundle bundle) {
-    final activeMoodKind = bundle.entry.emotions.isNotEmpty
-        ? bundle.entry.emotions.first.kind
-        : 'quiet_hope';
-    final activeMood = kMoodChops.firstWhere(
-      (m) => m.emotionKind == activeMoodKind,
-      orElse: () => kMoodChops[3],
+    final activeMood = moodChopFromKinds(
+      bundle.entry.emotions.map((e) => (kind: e.kind, intensity: e.intensity)),
     );
+    final activeMoodKind = activeMood.emotionKind;
+
+    if (bundle.entry.isSealedCapsule || bundle.entry.burnedAt != null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text(
+            bundle.entry.burnedAt != null
+                ? '火 Released to Ash'
+                : '封 Sealed until ${(bundle.entry.timeCapsuleUnlockAt ?? "").split("T").first}',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontFamily: widget.fontSpec.displayFamily,
+              color: EdoColors.sumiSoft,
+              fontSize: 16,
+            ),
+          ),
+        ),
+      );
+    }
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 14, 18),
@@ -1616,7 +1799,7 @@ class _EdoJournalViewState extends State<EdoJournalView>
         // Honest Reflection Editor
         TextField(
           controller: _truthCtrl,
-          onChanged: (_) => _commitEdits(),
+          onChanged: (_) => _scheduleCommitEdits(),
           maxLines: null,
           minLines: 7,
           style: TextStyle(

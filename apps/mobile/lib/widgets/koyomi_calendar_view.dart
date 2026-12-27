@@ -60,11 +60,8 @@ class _KoyomiCalendarViewState extends State<KoyomiCalendarView> {
   ];
 
   MoodChopSpec _moodForEntry(SpreadEntry entry) {
-    final kind =
-        entry.emotions.isNotEmpty ? entry.emotions.first.kind : 'quiet_hope';
-    return kMoodChops.firstWhere(
-      (m) => m.emotionKind == kind,
-      orElse: () => kMoodChops[3],
+    return moodChopFromKinds(
+      entry.emotions.map((e) => (kind: e.kind, intensity: e.intensity)),
     );
   }
 
@@ -302,7 +299,10 @@ class _KoyomiCalendarViewState extends State<KoyomiCalendarView> {
           ],
         ),
       ),
-    );
+    ).whenComplete(() {
+      titleCtrl.dispose();
+      bodyCtrl.dispose();
+    });
   }
 
   @override
@@ -313,7 +313,7 @@ class _KoyomiCalendarViewState extends State<KoyomiCalendarView> {
     final daysInMonth = DateTime(year, month + 1, 0).day;
     final today = DateTime.now();
 
-    final byDate = <String, CalendarEntryItem>{};
+    final byDate = <String, List<CalendarEntryItem>>{};
     final moodCounts = <String, int>{};
     final capsules = <CalendarEntryItem>[];
 
@@ -323,7 +323,7 @@ class _KoyomiCalendarViewState extends State<KoyomiCalendarView> {
         continue;
       }
       final dateStr = item.bundle.entry.entryDate;
-      byDate[dateStr] = item;
+      (byDate[dateStr] ??= <CalendarEntryItem>[]).add(item);
       if (dateStr.startsWith(
         '$year-${month.toString().padLeft(2, '0')}-',
       )) {
@@ -335,7 +335,8 @@ class _KoyomiCalendarViewState extends State<KoyomiCalendarView> {
 
     final totalMonthEntries =
         moodCounts.values.fold<int>(0, (sum, n) => sum + n);
-    final rhythmCount = byDate.length;
+    final rhythmCount =
+        byDate.values.fold<int>(0, (sum, list) => sum + list.length);
 
     return SafeArea(
       child: Padding(
@@ -533,7 +534,11 @@ class _KoyomiCalendarViewState extends State<KoyomiCalendarView> {
                         final day = idx - firstWeekday + 1;
                         final dateKey =
                             '$year-${month.toString().padLeft(2, '0')}-${day.toString().padLeft(2, '0')}';
-                        final matched = byDate[dateKey];
+                        final dayList = byDate[dateKey];
+                        final matched =
+                            (dayList != null && dayList.isNotEmpty)
+                                ? dayList.last
+                                : null;
                         final isToday = today.year == year &&
                             today.month == month &&
                             today.day == day;

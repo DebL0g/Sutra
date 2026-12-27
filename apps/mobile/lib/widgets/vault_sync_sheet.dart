@@ -76,11 +76,13 @@ class _VaultSyncSheetState extends State<VaultSyncSheet> {
     });
     try {
       final saved = await _biometrics.authenticateAndReadPassphrase();
+      if (!mounted) return;
       if (saved == null) {
         setState(() => _error = 'Biometric authentication cancelled.');
         return;
       }
       final next = await widget.bridge.unlockVault(saved);
+      if (!mounted) return;
       setState(() {
         _status = next;
         _sessionPassphrase = saved;
@@ -88,6 +90,7 @@ class _VaultSyncSheetState extends State<VaultSyncSheet> {
       });
       widget.onStatusChanged(_status);
     } catch (e) {
+      if (!mounted) return;
       setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -96,6 +99,7 @@ class _VaultSyncSheetState extends State<VaultSyncSheet> {
 
   @override
   void dispose() {
+    _sessionPassphrase = null;
     _serverCtrl.dispose();
     _handleCtrl.dispose();
     _passwordCtrl.dispose();
@@ -110,15 +114,20 @@ class _VaultSyncSheetState extends State<VaultSyncSheet> {
       _info = null;
     });
     try {
+      final usedPass = _passphraseCtrl.text;
       final res = await widget.bridge.connectSyncAccount(
         serverUrl: _serverCtrl.text,
         accountHandle: _handleCtrl.text,
         accountPassword: _passwordCtrl.text,
-        vaultPassphrase: _passphraseCtrl.text,
+        vaultPassphrase: usedPass,
         mode: _mode,
       );
+      if (!mounted) return;
+      _passwordCtrl.clear();
+      _passphraseCtrl.clear();
       setState(() {
         _status = res.status;
+        _sessionPassphrase = usedPass;
         _recoveryKey = res.recoveryKey ?? _recoveryKey;
         _info =
             'Encrypted sync linked · Pushed ${res.pushed} · Pulled ${res.applied}';
@@ -126,6 +135,7 @@ class _VaultSyncSheetState extends State<VaultSyncSheet> {
       widget.onStatusChanged(_status);
       widget.onSyncedDataChanged();
     } catch (e) {
+      if (!mounted) return;
       setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -140,6 +150,7 @@ class _VaultSyncSheetState extends State<VaultSyncSheet> {
     });
     try {
       final res = await widget.bridge.syncNow();
+      if (!mounted) return;
       setState(() {
         _status = res.status;
         _info =
@@ -148,6 +159,7 @@ class _VaultSyncSheetState extends State<VaultSyncSheet> {
       widget.onStatusChanged(_status);
       widget.onSyncedDataChanged();
     } catch (e) {
+      if (!mounted) return;
       setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -161,37 +173,47 @@ class _VaultSyncSheetState extends State<VaultSyncSheet> {
       _info = null;
     });
     try {
-      final res =
-          await widget.bridge.setupVaultPassphrase(_passphraseCtrl.text);
+      final usedPass = _passphraseCtrl.text;
+      final res = await widget.bridge.setupVaultPassphrase(usedPass);
+      if (!mounted) return;
+      _passphraseCtrl.clear();
       setState(() {
         _status = res.status;
-        _sessionPassphrase = _passphraseCtrl.text;
+        _sessionPassphrase = usedPass;
         _recoveryKey = res.recoveryKey;
         _info = 'Vault initialized with Argon2id + XChaCha20-Poly1305.';
       });
       widget.onStatusChanged(_status);
     } catch (e) {
+      if (!mounted) return;
       setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
-  Future<void> _unlockVault() async {
+  Future<void> _unlockVault({bool useRecoveryKey = false}) async {
     setState(() {
       _busy = true;
       _error = null;
       _info = null;
     });
     try {
-      final next = await widget.bridge.unlockVault(_passphraseCtrl.text);
+      final usedPass = _passphraseCtrl.text;
+      final next = await widget.bridge.unlockVault(
+        usedPass,
+        useRecoveryKey: useRecoveryKey,
+      );
+      if (!mounted) return;
+      _passphraseCtrl.clear();
       setState(() {
         _status = next;
-        _sessionPassphrase = _passphraseCtrl.text;
+        _sessionPassphrase = useRecoveryKey ? null : usedPass;
         _info = 'Vault unlocked.';
       });
       widget.onStatusChanged(_status);
     } catch (e) {
+      if (!mounted) return;
       setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -199,12 +221,60 @@ class _VaultSyncSheetState extends State<VaultSyncSheet> {
   }
 
   Future<void> _lockVault() async {
-    final next = await widget.bridge.lockVault();
     setState(() {
-      _status = next;
-      _info = 'Vault locked in RAM.';
+      _busy = true;
+      _error = null;
+      _info = null;
     });
-    widget.onStatusChanged(_status);
+    try {
+      final next = await widget.bridge.lockVault();
+      if (!mounted) return;
+      _sessionPassphrase = null;
+      _passwordCtrl.clear();
+      _passphraseCtrl.clear();
+      setState(() {
+        _status = next;
+        _recoveryKey = null;
+        _info = 'Vault locked in RAM.';
+      });
+      widget.onStatusChanged(_status);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<String?> _promptPassphraseForBiometrics() async {
+    final ctrl = TextEditingController();
+    final result = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: EdoColors.washi,
+        title: const Text('Confirm Vault Passphrase'),
+        content: TextField(
+          controller: ctrl,
+          obscureText: true,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: 'Vault Passphrase',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: EdoColors.sumi),
+            onPressed: () => Navigator.of(ctx).pop(ctrl.text),
+            child: const Text('Confirm'),
+          ),
+        ],
+      ),
+    ).whenComplete(ctrl.dispose);
+    return result;
   }
 
   @override
@@ -462,9 +532,22 @@ class _VaultSyncSheetState extends State<VaultSyncSheet> {
                 onPressed: _busy
                     ? null
                     : () async {
-                        final next = await widget.bridge.disconnectSync();
-                        setState(() => _status = next);
-                        widget.onStatusChanged(next);
+                        setState(() {
+                          _busy = true;
+                          _error = null;
+                        });
+                        try {
+                          final next = await widget.bridge.disconnectSync();
+                          if (!mounted) return;
+                          setState(() => _status = next);
+                          widget.onStatusChanged(next);
+                        } catch (e) {
+                          if (!mounted) return;
+                          setState(() => _error =
+                              e.toString().replaceFirst('Exception: ', ''));
+                        } finally {
+                          if (mounted) setState(() => _busy = false);
+                        }
                       },
                 child: const Text('Disconnect'),
               ),
@@ -586,10 +669,22 @@ class _VaultSyncSheetState extends State<VaultSyncSheet> {
                     value: _biometricEnabled,
                     onChanged: (val) async {
                       if (val) {
-                        final secret = _sessionPassphrase ?? _passphraseCtrl.text;
+                        var secret = _sessionPassphrase ?? _passphraseCtrl.text;
                         if (secret.trim().isEmpty) {
-                          setState(() => _error = 'Re-enter passphrase once to enroll biometrics.');
-                          return;
+                          final entered = await _promptPassphraseForBiometrics();
+                          if (!mounted || entered == null || entered.trim().isEmpty) {
+                            return;
+                          }
+                          try {
+                            await widget.bridge.unlockVault(entered);
+                            secret = entered;
+                          } catch (e) {
+                            if (mounted) {
+                              setState(() => _error =
+                                  e.toString().replaceFirst('Exception: ', ''));
+                            }
+                            return;
+                          }
                         }
                         final ok = await _biometrics.enableWithPassphrase(secret);
                         if (mounted) {

@@ -162,14 +162,28 @@ struct RenderBurnReq {
 #[derive(Debug, Deserialize)]
 struct PassphraseReq {
     passphrase: String,
+    #[serde(default)]
+    use_recovery_key: bool,
 }
+
+const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
+const MAX_PUSH_ROUNDS: usize = 50;
 
 /// Long-lived mobile engine instance held behind an opaque pointer across FFI.
 pub struct SutraEngine {
     store: Mutex<JournalStore>,
     vault: Mutex<Option<VaultSession>>,
+    sync_gate: tokio::sync::Mutex<()>,
     http: Client,
-    runtime: tokio::runtime::Runtime,
+    runtime: Option<tokio::runtime::Runtime>,
+}
+
+impl Drop for SutraEngine {
+    fn drop(&mut self) {
+        if let Some(rt) = self.runtime.take() {
+            rt.shutdown_timeout(std::time::Duration::from_secs(2));
+        }
+    }
 }
 
 impl SutraEngine {
@@ -197,15 +211,38 @@ impl SutraEngine {
 
         let http = Client::builder()
             .timeout(std::time::Duration::from_secs(20))
+            .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|e| format!("failed to create HTTP client: {e}"))?;
 
         Ok(Self {
             store: Mutex::new(store),
             vault: Mutex::new(None),
+            sync_gate: tokio::sync::Mutex::new(()),
             http,
-            runtime,
+            runtime: Some(runtime),
         })
+    }
+
+    fn rt(&self) -> Result<&tokio::runtime::Runtime, String> {
+        self.runtime
+            .as_ref()
+            .ok_or_else(|| "engine runtime shut down".to_string())
+    }
+
+    fn require_vault_unlocked(&self, store: &JournalStore) -> Result<(), String> {
+        let vault_initialized = store
+            .load_vault_header()
+            .map_err(|e| e.to_string())?
+            .is_some();
+        if !vault_initialized {
+            return Ok(());
+        }
+        if self.lock_vault()?.is_some() {
+            Ok(())
+        } else {
+            Err("vault is locked — unlock with your passphrase first".to_string())
+        }
     }
 
     /// Dispatches a JSON RPC call to `sutra-core` and returns a JSON response envelope.
@@ -256,6 +293,7 @@ impl SutraEngine {
                     }
                 }
                 let mut store = self.lock_store()?;
+                self.require_vault_unlocked(&store)?;
                 let existing = store.list_books(true).map_err(|e| e.to_string())?;
                 book.sort_order = i32::try_from(existing.len()).unwrap_or(0);
                 store.upsert_book(&book).map_err(|e| e.to_string())?;
@@ -267,27 +305,7 @@ impl SutraEngine {
 
     fn dispatch_entries(&self, method: &str, payload_json: &str) -> Result<Value, String> {
         match method {
-            "list_entries" => {
-                let req: ListEntriesReq = parse_payload(payload_json)?;
-                let book_id = parse_book_id(&req.book_id)?;
-                let store = self.lock_store()?;
-                let entries = store
-                    .list_entries_for_book(book_id, Utc::now())
-                    .map_err(|e| e.to_string())?;
-                let mut bundles = Vec::with_capacity(entries.len());
-                for entry in entries {
-                    let emotion_summary = analyze_emotion_blend(&entry.emotions);
-                    let attachments = store
-                        .list_attachments(entry.id)
-                        .map_err(|e| e.to_string())?;
-                    bundles.push(SpreadBundle {
-                        entry,
-                        emotion_summary,
-                        attachments,
-                    });
-                }
-                serde_json::to_value(bundles).map_err(|e| e.to_string())
-            }
+            "list_entries" => self.handle_list_entries(payload_json),
             "create_entry" => {
                 let req: CreateEntryReq = parse_payload(payload_json)?;
                 let book_id = parse_book_id(&req.book_id)?;
@@ -298,6 +316,7 @@ impl SutraEngine {
                 };
                 let entry = SpreadEntry::new(book_id, date);
                 let mut store = self.lock_store()?;
+                self.require_vault_unlocked(&store)?;
                 store
                     .upsert_entry(&entry, Utc::now())
                     .map_err(|e| e.to_string())?;
@@ -308,23 +327,7 @@ impl SutraEngine {
                 };
                 serde_json::to_value(bundle).map_err(|e| e.to_string())
             }
-            "save_entry" => {
-                let mut entry: SpreadEntry = parse_payload(payload_json)?;
-                entry.updated_at = Utc::now();
-                let mut store = self.lock_store()?;
-                store
-                    .upsert_entry(&entry, entry.updated_at)
-                    .map_err(|e| e.to_string())?;
-                let attachments = store
-                    .list_attachments(entry.id)
-                    .map_err(|e| e.to_string())?;
-                let bundle = SpreadBundle {
-                    emotion_summary: analyze_emotion_blend(&entry.emotions),
-                    entry,
-                    attachments,
-                };
-                serde_json::to_value(bundle).map_err(|e| e.to_string())
-            }
+            "save_entry" => self.handle_save_entry(payload_json),
             "search_entries" => {
                 let req: SearchEntriesReq = parse_payload(payload_json)?;
                 let book_id = match req.book_id {
@@ -332,6 +335,7 @@ impl SutraEngine {
                     _ => None,
                 };
                 let store = self.lock_store()?;
+                self.require_vault_unlocked(&store)?;
                 let hits = store
                     .search_entries(&req.query, book_id, req.limit.unwrap_or(20), Utc::now())
                     .map_err(|e| e.to_string())?;
@@ -341,6 +345,7 @@ impl SutraEngine {
                 let req: BurnEntryReq = parse_payload(payload_json)?;
                 let entry_id = parse_entry_id(&req.entry_id)?;
                 let mut store = self.lock_store()?;
+                self.require_vault_unlocked(&store)?;
                 let burned = store
                     .burn_entry(entry_id, req.hard_wipe.unwrap_or(false))
                     .map_err(|e| e.to_string())?;
@@ -350,6 +355,7 @@ impl SutraEngine {
                 let req: ToggleBookmarkReq = parse_payload(payload_json)?;
                 let entry_id = parse_entry_id(&req.entry_id)?;
                 let mut store = self.lock_store()?;
+                self.require_vault_unlocked(&store)?;
                 let updated = store
                     .set_bookmark(entry_id, req.bookmarked)
                     .map_err(|e| e.to_string())?;
@@ -357,6 +363,58 @@ impl SutraEngine {
             }
             _ => Err(format!("unknown entry method: {method}")),
         }
+    }
+
+    fn handle_list_entries(&self, payload_json: &str) -> Result<Value, String> {
+        let req: ListEntriesReq = parse_payload(payload_json)?;
+        let book_id = parse_book_id(&req.book_id)?;
+        let store = self.lock_store()?;
+        self.require_vault_unlocked(&store)?;
+        let now = Utc::now();
+        let entries = store
+            .list_entries_for_book(book_id, now)
+            .map_err(|e| e.to_string())?;
+        let mut bundles = Vec::with_capacity(entries.len());
+        for entry in entries {
+            let emotion_summary = analyze_emotion_blend(&entry.emotions);
+            let attachments = if entry.is_time_capsule_locked(now) {
+                Vec::new()
+            } else {
+                store
+                    .list_attachments(entry.id)
+                    .map_err(|e| e.to_string())?
+            };
+            bundles.push(SpreadBundle {
+                entry,
+                emotion_summary,
+                attachments,
+            });
+        }
+        serde_json::to_value(bundles).map_err(|e| e.to_string())
+    }
+
+    fn handle_save_entry(&self, payload_json: &str) -> Result<Value, String> {
+        let mut entry: SpreadEntry = parse_payload(payload_json)?;
+        let now = Utc::now();
+        entry.updated_at = now;
+        entry.version = entry.version.saturating_add(1);
+        let mut store = self.lock_store()?;
+        self.require_vault_unlocked(&store)?;
+        store.upsert_entry(&entry, now).map_err(|e| e.to_string())?;
+        let viewed = entry.view_at(now);
+        let attachments = if viewed.is_time_capsule_locked(now) {
+            Vec::new()
+        } else {
+            store
+                .list_attachments(viewed.id)
+                .map_err(|e| e.to_string())?
+        };
+        let bundle = SpreadBundle {
+            emotion_summary: analyze_emotion_blend(&viewed.emotions),
+            entry: viewed,
+            attachments,
+        };
+        serde_json::to_value(bundle).map_err(|e| e.to_string())
     }
 
     fn dispatch_media(&self, method: &str, payload_json: &str) -> Result<Value, String> {
@@ -377,6 +435,7 @@ impl SutraEngine {
                     created_at: now,
                 };
                 let mut store = self.lock_store()?;
+                self.require_vault_unlocked(&store)?;
                 store.add_attachment(&att).map_err(|e| e.to_string())?;
                 serde_json::to_value(att).map_err(|e| e.to_string())
             }
@@ -385,6 +444,7 @@ impl SutraEngine {
                 let id = Uuid::parse_str(&req.attachment_id)
                     .map_err(|e| format!("invalid attachment_id: {e}"))?;
                 let mut store = self.lock_store()?;
+                self.require_vault_unlocked(&store)?;
                 let deleted = store.delete_attachment(id).map_err(|e| e.to_string())?;
                 Ok(json!({ "deleted": deleted }))
             }
@@ -468,19 +528,7 @@ impl SutraEngine {
                 })
                 .map_err(|e| e.to_string())
             }
-            "unlock_vault" => {
-                let req: PassphraseReq = parse_payload(payload_json)?;
-                let store = self.lock_store()?;
-                let Some(header) = store.load_vault_header().map_err(|e| e.to_string())? else {
-                    return Err("no vault passphrase configured yet".to_string());
-                };
-                let session = header
-                    .unlock_with_passphrase(&req.passphrase)
-                    .map_err(|_| "incorrect vault passphrase".to_string())?;
-                *self.lock_vault()? = Some(session);
-                let status = build_status(&store, true)?;
-                serde_json::to_value(status).map_err(|e| e.to_string())
-            }
+            "unlock_vault" => self.handle_unlock_vault(payload_json),
             "lock_vault" => {
                 *self.lock_vault()? = None;
                 let store = self.lock_store()?;
@@ -489,41 +537,119 @@ impl SutraEngine {
             }
             "connect_sync_account" => {
                 let req: SyncConnectRequest = parse_payload(payload_json)?;
-                let res = self
-                    .runtime
-                    .block_on(self.connect_sync_account_async(req))?;
+                let res = self.rt()?.block_on(self.connect_sync_account_async(req))?;
                 serde_json::to_value(res).map_err(|e| e.to_string())
             }
             "sync_now" => {
-                let res = self.runtime.block_on(self.execute_sync_round_async())?;
+                let res = self.rt()?.block_on(self.execute_sync_round_gated_async())?;
                 serde_json::to_value(res).map_err(|e| e.to_string())
             }
-            "disconnect_sync" => {
-                let mut store = self.lock_store()?;
-                store
-                    .delete_meta(META_SERVER_URL)
-                    .map_err(|e| e.to_string())?;
-                store
-                    .delete_meta(META_ACCOUNT_HANDLE)
-                    .map_err(|e| e.to_string())?;
-                store
-                    .delete_meta(META_ACCESS_TOKEN)
-                    .map_err(|e| e.to_string())?;
-                store
-                    .delete_meta(META_LAST_SYNC_AT)
-                    .map_err(|e| e.to_string())?;
-                let unlocked = self.lock_vault()?.is_some();
-                let status = build_status(&store, unlocked)?;
-                serde_json::to_value(status).map_err(|e| e.to_string())
-            }
+            "disconnect_sync" => self.handle_disconnect_sync(),
             _ => Err(format!("unknown vault/sync method: {method}")),
         }
+    }
+
+    fn handle_unlock_vault(&self, payload_json: &str) -> Result<Value, String> {
+        let req: PassphraseReq = parse_payload(payload_json)?;
+        let store = self.lock_store()?;
+        let Some(header) = store.load_vault_header().map_err(|e| e.to_string())? else {
+            return Err("no vault passphrase configured yet".to_string());
+        };
+        let session = if req.use_recovery_key {
+            header
+                .unlock_with_recovery_key(&req.passphrase)
+                .map_err(|e| e.to_string())?
+        } else {
+            header
+                .unlock_with_passphrase(&req.passphrase)
+                .map_err(|_| "incorrect vault passphrase".to_string())?
+        };
+        *self.lock_vault()? = Some(session);
+        let status = build_status(&store, true)?;
+        serde_json::to_value(status).map_err(|e| e.to_string())
+    }
+
+    fn handle_disconnect_sync(&self) -> Result<Value, String> {
+        let status = self.rt()?.block_on(async {
+            let _guard = self.sync_gate.lock().await;
+            let mut store = self.lock_store()?;
+            for key in [
+                META_SERVER_URL,
+                META_ACCOUNT_HANDLE,
+                META_ACCESS_TOKEN,
+                META_LAST_SYNC_AT,
+            ] {
+                store.delete_meta(key).map_err(|e| e.to_string())?;
+            }
+            let _ = store.delete_meta("sync_cursor_seq");
+            let unlocked = self.lock_vault()?.is_some();
+            build_status(&store, unlocked)
+        })?;
+        serde_json::to_value(status).map_err(|e| e.to_string())
+    }
+
+    async fn reconcile_connect_vault_async(
+        &self,
+        base_url: &str,
+        access_token: &str,
+        vault_passphrase: &str,
+        remote_header: Option<VaultHeader>,
+    ) -> Result<Option<String>, String> {
+        if let Some(header) = remote_header {
+            let session = header
+                .unlock_with_passphrase(vault_passphrase)
+                .map_err(|_| {
+                    "vault passphrase does not match this sync account's encrypted vault"
+                        .to_string()
+                })?;
+            let mut store = self.lock_store()?;
+            let had_local_vault = store
+                .load_vault_header()
+                .map_err(|e| e.to_string())?
+                .is_some();
+            if !had_local_vault {
+                let _ = store.clear_pending_outbox();
+            }
+            store
+                .save_vault_header(&header)
+                .map_err(|e| e.to_string())?;
+            *self.lock_vault()? = Some(session);
+            return Ok(None);
+        }
+
+        let mut new_recovery_key = None;
+        let (header, session, needs_local_save) = {
+            let store = self.lock_store()?;
+            if let Some(local_header) = store.load_vault_header().map_err(|e| e.to_string())? {
+                let session = local_header
+                    .unlock_with_passphrase(vault_passphrase)
+                    .map_err(|_| "incorrect local vault passphrase".to_string())?;
+                (local_header, session, false)
+            } else {
+                let (h, rec, s) = VaultHeader::create(vault_passphrase, KdfParams::PRODUCTION)
+                    .map_err(|e| e.to_string())?;
+                new_recovery_key = Some(rec.as_str().to_string());
+                (h, s, true)
+            }
+        };
+
+        upload_remote_vault_header(&self.http, base_url, access_token, &header).await?;
+
+        if needs_local_save {
+            let mut store = self.lock_store()?;
+            store
+                .save_vault_header(&header)
+                .map_err(|e| e.to_string())?;
+        }
+        *self.lock_vault()? = Some(session);
+        Ok(new_recovery_key)
     }
 
     async fn connect_sync_account_async(
         &self,
         req: SyncConnectRequest,
     ) -> Result<SyncConnectResponse, String> {
+        let _guard = self.sync_gate.lock().await;
         let base_url = normalize_server_url(&req.server_url)?;
         let device_name = req
             .device_name
@@ -564,43 +690,15 @@ impl SutraEngine {
 
         let remote_header =
             fetch_remote_vault_header(&self.http, &base_url, &auth.access_token).await?;
-
-        let mut new_recovery_key: Option<String> = None;
-        let header_to_upload: Option<VaultHeader>;
-
-        if let Some(header) = remote_header {
-            let session = header
-                .unlock_with_passphrase(&req.vault_passphrase)
-                .map_err(|_| {
-                    "vault passphrase does not match this sync account's encrypted vault"
-                        .to_string()
-                })?;
-            let mut store = self.lock_store()?;
-            store
-                .save_vault_header(&header)
-                .map_err(|e| e.to_string())?;
-            *self.lock_vault()? = Some(session);
-            header_to_upload = None;
-        } else {
-            let mut store = self.lock_store()?;
-            let existing = store.load_vault_header().map_err(|e| e.to_string())?;
-            let (header, session) = if let Some(local_header) = existing {
-                let session = local_header
-                    .unlock_with_passphrase(&req.vault_passphrase)
-                    .map_err(|_| "incorrect local vault passphrase".to_string())?;
-                (local_header, session)
-            } else {
-                let (h, rec, s) = init_local_vault(&mut store, &req.vault_passphrase)?;
-                new_recovery_key = Some(rec);
-                (h, s)
-            };
-            *self.lock_vault()? = Some(session);
-            header_to_upload = Some(header);
-        }
-
-        if let Some(header) = header_to_upload {
-            upload_remote_vault_header(&self.http, &base_url, &auth.access_token, &header).await?;
-        }
+        let is_new_remote_vault = remote_header.is_none();
+        let new_recovery_key = self
+            .reconcile_connect_vault_async(
+                &base_url,
+                &auth.access_token,
+                &req.vault_passphrase,
+                remote_header,
+            )
+            .await?;
 
         {
             let mut store = self.lock_store()?;
@@ -613,8 +711,11 @@ impl SutraEngine {
             store
                 .set_meta(META_ACCESS_TOKEN, &auth.access_token)
                 .map_err(|e| e.to_string())?;
+            store
+                .set_meta("sync_cursor_seq", "0")
+                .map_err(|e| e.to_string())?;
             save_device_id(&mut store, auth.device_id).map_err(|e| e.to_string())?;
-            if req.mode == "register" {
+            if is_new_remote_vault {
                 let _ = store
                     .enqueue_full_snapshot_for_sync()
                     .map_err(|e| e.to_string())?;
@@ -630,13 +731,18 @@ impl SutraEngine {
         })
     }
 
+    async fn execute_sync_round_gated_async(&self) -> Result<SyncRunResult, String> {
+        let _guard = self.sync_gate.lock().await;
+        self.execute_sync_round_async().await
+    }
+
     async fn execute_sync_round_async(&self) -> Result<SyncRunResult, String> {
-        let (base_url, token, device_id, envelopes_to_push) = {
+        let (base_url, token, device_id) = {
             let mut store = self.lock_store()?;
             let vault_guard = self.lock_vault()?;
-            let Some(vault) = vault_guard.as_ref() else {
+            if vault_guard.is_none() {
                 return Err("unlock your vault passphrase before syncing".to_string());
-            };
+            }
             let Some(base_url) = store.get_meta(META_SERVER_URL).map_err(|e| e.to_string())? else {
                 return Err("sync server is not connected".to_string());
             };
@@ -648,14 +754,24 @@ impl SutraEngine {
             };
             let device_id: DeviceId =
                 get_or_create_device_id(&mut store).map_err(|e| e.to_string())?;
-            let envelopes =
-                prepare_sync_push(&store, vault, device_id, 200).map_err(|e| e.to_string())?;
-            (base_url, token, device_id, envelopes)
+            (base_url, token, device_id)
         };
 
         let mut pushed = 0usize;
         let mut latest_seq = 0i64;
-        if !envelopes_to_push.is_empty() {
+        for _ in 0..MAX_PUSH_ROUNDS {
+            let envelopes_to_push = {
+                let store = self.lock_store()?;
+                let vault_guard = self.lock_vault()?;
+                let Some(vault) = vault_guard.as_ref() else {
+                    return Err("vault locked during sync".to_string());
+                };
+                prepare_sync_push(&store, vault, device_id, 200).map_err(|e| e.to_string())?
+            };
+            if envelopes_to_push.is_empty() {
+                break;
+            }
+            let batch_len = envelopes_to_push.len();
             let res = self
                 .http
                 .post(format!("{base_url}/v1/sync/push"))
@@ -667,13 +783,16 @@ impl SutraEngine {
                 .await
                 .map_err(|e| format!("sync push failed: {e}"))?;
             let ack: SyncPushResponse = parse_response_or_error(res).await?;
-            pushed = ack.accepted_op_ids.len();
-            latest_seq = ack.latest_seq;
+            pushed += ack.accepted_op_ids.len();
+            latest_seq = latest_seq.max(ack.latest_seq);
 
             let mut store = self.lock_store()?;
             store
                 .mark_outbox_synced(&ack.accepted_op_ids)
                 .map_err(|e| e.to_string())?;
+            if batch_len < 200 || ack.accepted_op_ids.is_empty() {
+                break;
+            }
         }
 
         let (pulled, applied, pull_seq) = self
@@ -683,9 +802,14 @@ impl SutraEngine {
 
         let status = {
             let mut store = self.lock_store()?;
-            store
-                .set_meta(META_LAST_SYNC_AT, &Utc::now().to_rfc3339())
+            let current_token = store
+                .get_meta(META_ACCESS_TOKEN)
                 .map_err(|e| e.to_string())?;
+            if current_token.as_deref() == Some(token.as_str()) {
+                store
+                    .set_meta(META_LAST_SYNC_AT, &Utc::now().to_rfc3339())
+                    .map_err(|e| e.to_string())?;
+            }
             let unlocked = self.lock_vault()?.is_some();
             build_status(&store, unlocked)?
         };
@@ -792,22 +916,50 @@ fn parse_entry_id(raw: &str) -> Result<EntryId, String> {
         .map_err(|e| format!("invalid entry_id: {e}"))
 }
 
+fn is_loopback_host(host: &str) -> bool {
+    matches!(
+        host,
+        "localhost" | "127.0.0.1" | "::1" | "[::1]" | "10.0.2.2"
+    )
+}
+
 fn normalize_server_url(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim().trim_end_matches('/');
-    if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) {
-        return Err("server URL must start with http:// or https://".to_string());
+    let parsed = reqwest::Url::parse(trimmed)
+        .map_err(|_| "server URL must be a valid http:// or https:// URL".to_string())?;
+    match parsed.scheme() {
+        "https" => Ok(trimmed.to_string()),
+        "http" => {
+            let host = parsed.host_str().unwrap_or("");
+            if is_loopback_host(host) {
+                Ok(trimmed.to_string())
+            } else {
+                Err(
+                    "remote sync servers must use https:// (http:// is allowed only for localhost)"
+                        .to_string(),
+                )
+            }
+        }
+        _ => Err("server URL must start with https:// (or http://localhost)".to_string()),
     }
-    Ok(trimmed.to_string())
 }
 
 async fn parse_response_or_error<T: serde::de::DeserializeOwned>(
-    res: reqwest::Response,
+    mut res: reqwest::Response,
 ) -> Result<T, String> {
     let status = res.status();
-    let text = res
-        .text()
+    let mut buf = Vec::new();
+    while let Some(chunk) = res
+        .chunk()
         .await
-        .map_err(|e| format!("network read error: {e}"))?;
+        .map_err(|e| format!("network read error: {e}"))?
+    {
+        if buf.len().saturating_add(chunk.len()) > MAX_RESPONSE_BYTES {
+            return Err("sync server response exceeded maximum allowed size".to_string());
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    let text = String::from_utf8(buf).map_err(|e| format!("invalid UTF-8 response: {e}"))?;
     if !status.is_success() {
         if let Ok(err_body) = serde_json::from_str::<ApiErrorBody>(&text) {
             return Err(err_body.error);

@@ -146,13 +146,45 @@ const List<MoodChopSpec> kMoodChops = [
     inkColor: Color(0xFF36556B),
   ),
   MoodChopSpec(
-    emotionKind: 'anxiety',
+    emotionKind: 'grief',
     kanji: '嵐',
     label: 'Rough',
     subtitle: 'Stormy & overwhelmed',
     inkColor: Color(0xFF8B2E3C),
   ),
 ];
+
+/// Resolves the dominant mood chop using the same emotion mapping as Desktop.
+MoodChopSpec moodChopFromKinds(Iterable<({String kind, int intensity})> emotions) {
+  final sorted = emotions.toList()
+    ..sort((a, b) => b.intensity.compareTo(a.intensity));
+  if (sorted.isEmpty) return kMoodChops[3];
+  final kind = sorted.first.kind;
+  switch (kind) {
+    case 'joy':
+      return kMoodChops[0];
+    case 'gratitude':
+    case 'wonder':
+    case 'clarity':
+      return kMoodChops[1];
+    case 'serenity':
+      return kMoodChops[2];
+    case 'quiet_hope':
+      return kMoodChops[3];
+    case 'exhaustion':
+      return kMoodChops[4];
+    case 'melancholy':
+    case 'longing':
+      return kMoodChops[5];
+    case 'grief':
+    case 'anxiety':
+    case 'restless':
+    case 'quiet_anger':
+      return kMoodChops[6];
+    default:
+      return kMoodChops[3];
+  }
+}
 
 const List<String> kMoodTags = [
   'grateful',

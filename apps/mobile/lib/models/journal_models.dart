@@ -33,26 +33,26 @@ class SutraBook {
 class EmotionWeight {
   final String kind;
   final int intensity;
-  final String? note;
+  final String? label;
 
   const EmotionWeight({
     required this.kind,
     required this.intensity,
-    this.note,
+    this.label,
   });
 
   factory EmotionWeight.fromJson(Map<String, dynamic> json) {
     return EmotionWeight(
       kind: json['kind'] as String? ?? 'serenity',
       intensity: (json['intensity'] as num?)?.toInt() ?? 70,
-      note: json['note'] as String?,
+      label: (json['label'] ?? json['note']) as String?,
     );
   }
 
   Map<String, dynamic> toJson() => {
         'kind': kind,
         'intensity': intensity,
-        if (note != null) 'note': note,
+        if (label != null) 'label': label,
       };
 }
 
