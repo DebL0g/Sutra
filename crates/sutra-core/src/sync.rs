@@ -162,17 +162,26 @@ pub fn apply_pulled_envelopes(
     };
 
     for item in pulled {
-        if item.seq > cursor {
-            cursor = item.seq;
-        }
         if item.envelope.device_id == local_device_id {
             stats.skipped_self += 1;
+            if item.seq > cursor {
+                cursor = item.seq;
+                save_sync_cursor(store, cursor)?;
+            }
             continue;
         }
         let payload = open_remote_envelope(vault, &item.envelope)?;
+        if payload.record_id != item.envelope.record_id {
+            return Err(SutraError::Sync(
+                "decrypted sync payload record_id does not match authenticated envelope record_id"
+                    .to_string(),
+            ));
+        }
+        let origin_device = item.envelope.device_id.0.to_string();
         let applied = store.apply_remote_mutation(
             &payload.record_kind,
             payload.record_id,
+            &origin_device,
             item.envelope.hlc_ms,
             item.envelope.hlc_counter,
             &payload.payload_json,
@@ -183,9 +192,12 @@ pub fn apply_pulled_envelopes(
         } else {
             stats.skipped_stale += 1;
         }
+        if item.seq > cursor {
+            cursor = item.seq;
+            save_sync_cursor(store, cursor)?;
+        }
     }
 
-    save_sync_cursor(store, cursor)?;
     stats.new_cursor_seq = cursor;
     Ok(stats)
 }

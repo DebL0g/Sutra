@@ -101,7 +101,11 @@ pub fn render_scene_frame(
 ) -> AsciiSceneFrame {
     let w = width.clamp(12, 160);
     let h = height.clamp(6, 64);
-    let clamped_intensity = intensity.clamp(0.15, 1.0);
+    let clamped_intensity = if intensity.is_finite() {
+        intensity.clamp(0.15, 1.0)
+    } else {
+        0.5
+    };
     let t = (frame % 10_000) as f32 * (0.06 + clamped_intensity * 0.05);
 
     let mut canvas = Canvas::new(w, h);
@@ -128,7 +132,11 @@ pub fn render_scene_frame(
 pub fn render_burn_frame(width: usize, height: usize, progress: f32, seed: u64) -> AsciiSceneFrame {
     let w = width.clamp(12, 160);
     let h = height.clamp(6, 64);
-    let p = progress.clamp(0.0, 1.0);
+    let p = if progress.is_finite() {
+        progress.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
     let mut canvas = Canvas::new(w, h);
 
     // Burn front rises organically from bottom-right corner across the page.
@@ -275,7 +283,7 @@ fn draw_bamboo_rain(canvas: &mut Canvas, t: f32, frame: u64, intensity: f32) {
     // Ground water ripples along bottom edge.
     let bottom = (h.saturating_sub(1)) as isize;
     for x in 0..w {
-        if ((x as u64 + frame) % 7) < 2 {
+        if ((x as u64).wrapping_add(frame) % 7) < 2 {
             canvas.plot(x as isize, bottom, '~', InkLayer::MistWash);
         }
     }
@@ -449,7 +457,7 @@ fn draw_storm_ink(canvas: &mut Canvas, t: f32, frame: u64, intensity: f32) {
     for y in (h / 3)..h {
         for x in 0..w {
             let hval = fast_hash(
-                (x as u64).wrapping_add(frame * 2),
+                (x as u64).wrapping_add(frame.wrapping_mul(2)),
                 (y as u64).wrapping_sub(frame),
                 313,
             );

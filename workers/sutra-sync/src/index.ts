@@ -21,8 +21,14 @@ export interface Env {
 const PROTOCOL_VERSION = 1;
 const SERVICE_VERSION = '0.1.0';
 const PBKDF2_ITERATIONS = 100_000;
+const MAX_PASSWORD_CHARS = 512;
 const MAX_VAULT_HEADER_LEN = 16_384;
 const MAX_ENVELOPES_PER_PUSH = 500;
+const MIN_CIPHERTEXT_BYTES = 16;
+const MAX_CIPHERTEXT_BYTES = 1_048_576;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const DUMMY_PBKDF2_HASH =
+  'pbkdf2_sha256$100000$AAAAAAAAAAAAAAAAAAAAAA==$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=';
 
 interface AuthRequestBody {
   account_handle?: unknown;
@@ -122,7 +128,20 @@ async function sha256Hex(input: string): Promise<string> {
 function generateAccessToken(): string {
   const raw = new Uint8Array(32);
   crypto.getRandomValues(raw);
-  return `sutra_${bytesToBase64(raw)}`;
+  const urlSafe = bytesToBase64(raw).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  return `sutra_${urlSafe}`;
+}
+
+function extractVaultId(vaultHeaderJson: string): string | null {
+  try {
+    const parsed = JSON.parse(vaultHeaderJson) as Record<string, unknown>;
+    if (typeof parsed?.vault_id === 'string' && parsed.vault_id.trim().length > 0) {
+      return parsed.vault_id.trim();
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 function constantTimeEqual(a: Uint8Array, b: Uint8Array): boolean {
@@ -233,15 +252,21 @@ function validateEnvelope(raw: unknown): WireEncryptedEnvelope | null {
   const obj = raw as Record<string, unknown>;
   if (
     typeof obj.op_id !== 'string' ||
+    !UUID_RE.test(obj.op_id) ||
     typeof obj.record_id !== 'string' ||
+    !UUID_RE.test(obj.record_id) ||
     typeof obj.device_id !== 'string' ||
+    !UUID_RE.test(obj.device_id) ||
     typeof obj.hlc_ms !== 'number' ||
-    !Number.isFinite(obj.hlc_ms) ||
+    !Number.isSafeInteger(obj.hlc_ms) ||
     typeof obj.hlc_counter !== 'number' ||
     !Number.isInteger(obj.hlc_counter) ||
     obj.hlc_counter < 0 ||
+    obj.hlc_counter > 0xffff_ffff ||
     !isValidByteArray(obj.nonce, 24) ||
-    !isValidByteArray(obj.ciphertext)
+    !isValidByteArray(obj.ciphertext) ||
+    obj.ciphertext.length < MIN_CIPHERTEXT_BYTES ||
+    obj.ciphertext.length > MAX_CIPHERTEXT_BYTES
   ) {
     return null;
   }
@@ -249,7 +274,7 @@ function validateEnvelope(raw: unknown): WireEncryptedEnvelope | null {
     op_id: obj.op_id,
     record_id: obj.record_id,
     device_id: obj.device_id,
-    hlc_ms: Math.trunc(obj.hlc_ms),
+    hlc_ms: obj.hlc_ms,
     hlc_counter: obj.hlc_counter,
     nonce: obj.nonce,
     ciphertext: obj.ciphertext,
@@ -264,8 +289,12 @@ async function handleRegister(request: Request, env: Env): Promise<Response> {
   if (!handle) {
     return apiError(400, 'account handle must be between 3 and 96 characters');
   }
-  if (typeof body.password !== 'string' || body.password.length < 8) {
-    return apiError(400, 'account password must be at least 8 characters');
+  if (typeof body.password !== 'string') {
+    return apiError(400, `account password must be between 8 and ${MAX_PASSWORD_CHARS} characters`);
+  }
+  const pwChars = [...body.password].length;
+  if (pwChars < 8 || pwChars > MAX_PASSWORD_CHARS) {
+    return apiError(400, `account password must be between 8 and ${MAX_PASSWORD_CHARS} characters`);
   }
 
   const existing = await env.DB.prepare('SELECT id FROM accounts WHERE handle = ?1')
@@ -321,7 +350,7 @@ async function handleLogin(request: Request, env: Env): Promise<Response> {
   if (!handle) {
     return apiError(400, 'account handle must be between 3 and 96 characters');
   }
-  if (typeof body.password !== 'string') {
+  if (typeof body.password !== 'string' || [...body.password].length > MAX_PASSWORD_CHARS) {
     return apiError(401, 'invalid handle or password');
   }
 
@@ -332,6 +361,7 @@ async function handleLogin(request: Request, env: Env): Promise<Response> {
     .first<{ id: string; password_hash: string; vault_header_json: string | null }>();
 
   if (!account) {
+    await verifyPassword(body.password, DUMMY_PBKDF2_HASH);
     return apiError(401, 'invalid handle or password');
   }
 
@@ -388,6 +418,20 @@ async function handlePutVaultHeader(request: Request, env: Env): Promise<Respons
   if (vh.trim().length === 0 || vh.length > MAX_VAULT_HEADER_LEN) {
     return apiError(400, 'invalid vault header size');
   }
+  const incomingVaultId = extractVaultId(vh);
+  if (!incomingVaultId) {
+    return apiError(400, 'vault_header_json must be valid JSON containing vault_id');
+  }
+
+  const existing = await env.DB.prepare('SELECT vault_header_json FROM accounts WHERE id = ?1')
+    .bind(auth.accountId)
+    .first<{ vault_header_json: string | null }>();
+  if (existing?.vault_header_json) {
+    const existingVaultId = extractVaultId(existing.vault_header_json);
+    if (existingVaultId && existingVaultId !== incomingVaultId) {
+      return apiError(409, 'vault header already initialized with a different vault_id');
+    }
+  }
 
   await env.DB.prepare('UPDATE accounts SET vault_header_json = ?1 WHERE id = ?2')
     .bind(vh, auth.accountId)
@@ -415,6 +459,9 @@ async function handleSyncPush(request: Request, env: Env): Promise<Response> {
     const parsed = validateEnvelope(item);
     if (!parsed) {
       return apiError(400, 'malformed encrypted envelope in push request');
+    }
+    if (parsed.device_id !== auth.deviceId) {
+      return apiError(403, 'envelope device_id does not match authenticated device');
     }
     validated.push(parsed);
   }
@@ -566,9 +613,8 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     try {
       return await handleRequest(request, env);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'internal server error';
-      return apiError(500, message);
+    } catch {
+      return apiError(500, 'internal server error');
     }
   },
 };

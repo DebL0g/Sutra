@@ -80,16 +80,36 @@ impl AsciiPhotoRender {
     }
 }
 
+const MAX_ENCODED_IMAGE_BYTES: usize = 20 * 1024 * 1024;
+const MAX_DECODED_IMAGE_DIM: u32 = 8_192;
+const MAX_DECODED_IMAGE_ALLOC_BYTES: u64 = 64 * 1024 * 1024;
+
 /// Decodes an encoded image (PNG, JPEG, or WebP) and converts it into high-render ASCII art.
 pub fn render_encoded_image(
     bytes: &[u8],
     options: AsciiPhotoOptions,
 ) -> SutraResult<AsciiPhotoRender> {
     validate_options(options)?;
-    let decoded = image::load_from_memory(bytes)
+    if bytes.len() > MAX_ENCODED_IMAGE_BYTES {
+        return Err(SutraError::Validation(format!(
+            "encoded image exceeds maximum allowed size of {MAX_ENCODED_IMAGE_BYTES} bytes"
+        )));
+    }
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_DECODED_IMAGE_DIM);
+    limits.max_image_height = Some(MAX_DECODED_IMAGE_DIM);
+    limits.max_alloc = Some(MAX_DECODED_IMAGE_ALLOC_BYTES);
+
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|err| SutraError::Validation(format!("failed to read image format: {err}")))?;
+    reader.limits(limits);
+
+    let decoded = reader
+        .decode()
         .map_err(|err| SutraError::Validation(format!("unsupported or invalid image: {err}")))?;
     let rgba = decoded.to_rgba8();
-    render_rgba_image(rgba.width(), rgba.height(), rgba.as_raw(), options)
+    Ok(render_rgba_image_ref(&rgba, options))
 }
 
 /// Converts a raw RGBA8 pixel buffer (`len == width * height * 4`) into high-render ASCII art.
@@ -104,6 +124,11 @@ pub fn render_rgba_image(
         return Err(SutraError::Validation(
             "source image dimensions must be greater than zero".to_string(),
         ));
+    }
+    if src_width > MAX_DECODED_IMAGE_DIM || src_height > MAX_DECODED_IMAGE_DIM {
+        return Err(SutraError::Validation(format!(
+            "source image dimensions exceed {MAX_DECODED_IMAGE_DIM}x{MAX_DECODED_IMAGE_DIM}"
+        )));
     }
     let expected_len = usize::try_from(src_width)
         .ok()
@@ -123,30 +148,33 @@ pub fn render_rgba_image(
 
     let img = image::RgbaImage::from_raw(src_width, src_height, rgba.to_vec())
         .ok_or_else(|| SutraError::Validation("failed to construct RGBA image".to_string()))?;
+    Ok(render_rgba_image_ref(&img, options))
+}
 
+fn render_rgba_image_ref(img: &image::RgbaImage, options: AsciiPhotoOptions) -> AsciiPhotoRender {
     let cols = options.width;
-    let rows = compute_target_rows(src_width, src_height, cols, options.char_aspect);
+    let rows = compute_target_rows(img.width(), img.height(), cols, options.char_aspect);
 
     match options.style {
-        AsciiPhotoStyle::BrailleUltra => Ok(render_braille(&img, cols, rows, options)),
+        AsciiPhotoStyle::BrailleUltra => render_braille(img, cols, rows, options),
         AsciiPhotoStyle::SumiInkDense => {
-            let ink = sample_ink_grid(&img, cols, rows, options);
-            Ok(map_ramp(&ink, cols, rows, options.style, SUMI_DENSE_RAMP))
+            let ink = sample_ink_grid(img, cols, rows, options);
+            map_ramp(&ink, cols, rows, options.style, SUMI_DENSE_RAMP)
         }
         AsciiPhotoStyle::WoodblockAtkinson => {
-            let mut ink = sample_ink_grid(&img, cols, rows, options);
+            let mut ink = sample_ink_grid(img, cols, rows, options);
             dither_atkinson(&mut ink, cols as usize, rows as usize, WOODBLOCK_RAMP.len());
-            Ok(map_ramp(&ink, cols, rows, options.style, WOODBLOCK_RAMP))
+            map_ramp(&ink, cols, rows, options.style, WOODBLOCK_RAMP)
         }
         AsciiPhotoStyle::FloydSteinbergInk => {
-            let mut ink = sample_ink_grid(&img, cols, rows, options);
+            let mut ink = sample_ink_grid(img, cols, rows, options);
             dither_floyd_steinberg(
                 &mut ink,
                 cols as usize,
                 rows as usize,
                 SUMI_DENSE_RAMP.len(),
             );
-            Ok(map_ramp(&ink, cols, rows, options.style, SUMI_DENSE_RAMP))
+            map_ramp(&ink, cols, rows, options.style, SUMI_DENSE_RAMP)
         }
     }
 }

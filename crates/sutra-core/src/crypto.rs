@@ -17,7 +17,7 @@ use rand::{rngs::OsRng, RngCore};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
-use zeroize::{Zeroize, ZeroizeOnDrop};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 /// Vault cryptographic envelope format version.
 pub const VAULT_FORMAT_VERSION: u32 = 1;
@@ -55,6 +55,23 @@ impl KdfParams {
     };
 
     fn into_argon2(self) -> SutraResult<Argon2<'static>> {
+        #[cfg(test)]
+        const MIN_MEMORY_KIB: u32 = 1_024;
+        #[cfg(not(test))]
+        const MIN_MEMORY_KIB: u32 = 16_384;
+        const MAX_MEMORY_KIB: u32 = 262_144;
+        const MAX_ITERATIONS: u32 = 16;
+        const MAX_PARALLELISM: u32 = 8;
+
+        if !(MIN_MEMORY_KIB..=MAX_MEMORY_KIB).contains(&self.memory_kib)
+            || !(1..=MAX_ITERATIONS).contains(&self.iterations)
+            || !(1..=MAX_PARALLELISM).contains(&self.parallelism)
+        {
+            return Err(SutraError::Crypto(format!(
+                "Argon2id params out of safe bounds (memory_kib={}, iterations={}, parallelism={})",
+                self.memory_kib, self.iterations, self.parallelism
+            )));
+        }
         let params = Params::new(
             self.memory_kib,
             self.iterations,
@@ -114,11 +131,11 @@ impl RecoveryKey {
     /// Formats a 256-bit raw recovery key with a SHA-256 16-bit checksum.
     fn from_raw(raw: &[u8; MASTER_KEY_LEN]) -> Self {
         let checksum = recovery_checksum(raw);
-        let mut combined = [0u8; MASTER_KEY_LEN + 2];
+        let mut combined = Zeroizing::new([0u8; MASTER_KEY_LEN + 2]);
         combined[..MASTER_KEY_LEN].copy_from_slice(raw);
         combined[MASTER_KEY_LEN..].copy_from_slice(&checksum);
 
-        let hex = encode_upper_hex(&combined);
+        let hex = Zeroizing::new(encode_upper_hex(&combined[..]));
         let mut formatted = String::with_capacity(RECOVERY_PREFIX.len() + hex.len() + 17);
         formatted.push_str(RECOVERY_PREFIX);
         for chunk in hex.as_bytes().chunks(4) {
@@ -136,15 +153,17 @@ impl RecoveryKey {
 
     /// Parses and validates a user-entered recovery key (case-insensitive, ignores spaces/hyphens).
     fn parse_raw(input: &str) -> SutraResult<SecretKey> {
-        let trimmed = input.trim().to_ascii_uppercase();
+        let trimmed = Zeroizing::new(input.trim().to_ascii_uppercase());
         let without_prefix = trimmed
             .strip_prefix("SUTRA")
             .ok_or_else(|| SutraError::Crypto("recovery key must start with SUTRA-".to_string()))?;
 
-        let hex_only: String = without_prefix
-            .chars()
-            .filter(|ch| *ch != '-' && !ch.is_whitespace())
-            .collect();
+        let hex_only = Zeroizing::new(
+            without_prefix
+                .chars()
+                .filter(|ch| *ch != '-' && !ch.is_whitespace())
+                .collect::<String>(),
+        );
 
         if hex_only.len() != (MASTER_KEY_LEN + 2) * 2 {
             return Err(SutraError::Crypto(
@@ -152,8 +171,8 @@ impl RecoveryKey {
             ));
         }
 
-        let bytes = decode_hex(&hex_only)?;
-        let mut raw = [0u8; MASTER_KEY_LEN];
+        let bytes = Zeroizing::new(decode_hex(&hex_only)?);
+        let mut raw = Zeroizing::new([0u8; MASTER_KEY_LEN]);
         raw.copy_from_slice(&bytes[..MASTER_KEY_LEN]);
         let expected_checksum = recovery_checksum(&raw);
         if bytes[MASTER_KEY_LEN..] != expected_checksum {
@@ -162,7 +181,7 @@ impl RecoveryKey {
             ));
         }
 
-        Ok(SecretKey::from_bytes(raw))
+        Ok(SecretKey::from_bytes(*raw))
     }
 }
 
@@ -229,10 +248,18 @@ impl VaultHeader {
 
     /// Unlocks the vault using the user's passphrase.
     pub fn unlock_with_passphrase(&self, passphrase: &str) -> SutraResult<VaultSession> {
+        if self.version != VAULT_FORMAT_VERSION {
+            return Err(SutraError::Crypto(format!(
+                "unsupported vault format version: {}",
+                self.version
+            )));
+        }
         let kek = derive_passphrase_key(passphrase, &self.passphrase_salt, self.kdf_params)?;
         let aad = wrap_aad(self.vault_id, "passphrase");
-        let unwrapped = decrypt_raw(&kek, &aad, &self.wrapped_master_by_passphrase)
-            .map_err(|_| SutraError::Crypto("invalid vault passphrase".to_string()))?;
+        let unwrapped = Zeroizing::new(
+            decrypt_raw(&kek, &aad, &self.wrapped_master_by_passphrase)
+                .map_err(|_| SutraError::Crypto("invalid vault passphrase".to_string()))?,
+        );
 
         let master_key = bytes_to_secret_key(&unwrapped)?;
         Ok(VaultSession {
@@ -243,12 +270,19 @@ impl VaultHeader {
 
     /// Unlocks the vault using the printable `RecoveryKey` (e.g. if passphrase was forgotten).
     pub fn unlock_with_recovery_key(&self, recovery_key_input: &str) -> SutraResult<VaultSession> {
+        if self.version != VAULT_FORMAT_VERSION {
+            return Err(SutraError::Crypto(format!(
+                "unsupported vault format version: {}",
+                self.version
+            )));
+        }
         let recovery_kek = RecoveryKey::parse_raw(recovery_key_input)?;
         let aad = wrap_aad(self.vault_id, "recovery");
-        let unwrapped = decrypt_raw(&recovery_kek, &aad, &self.wrapped_master_by_recovery)
-            .map_err(|_| {
+        let unwrapped = Zeroizing::new(
+            decrypt_raw(&recovery_kek, &aad, &self.wrapped_master_by_recovery).map_err(|_| {
                 SutraError::Crypto("recovery key does not match this vault".to_string())
-            })?;
+            })?,
+        );
 
         let master_key = bytes_to_secret_key(&unwrapped)?;
         Ok(VaultSession {

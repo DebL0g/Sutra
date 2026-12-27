@@ -236,6 +236,15 @@ pub fn analyze_emotion_blend(emotions: &[EmotionWeight]) -> EmotionBlendSummary 
 
     let dominant_weight = dominant.expect("non-empty emotions always has a dominant element");
     let (_, _, scene) = dominant_weight.kind.affective_profile();
+    if total_weight <= 0.0 {
+        return EmotionBlendSummary {
+            dominant: Some(dominant_weight.kind),
+            valence: 0.0,
+            arousal: 0.2,
+            scene,
+            scene_intensity: 0.15,
+        };
+    }
     let avg_intensity = (total_weight / (emotion_count * 100.0)).clamp(0.15, 1.0);
 
     EmotionBlendSummary {

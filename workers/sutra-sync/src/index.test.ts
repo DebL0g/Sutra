@@ -239,14 +239,29 @@ describe('sutra-sync Cloudflare Worker', () => {
     // 2. Upload wrapped VaultHeader
     const vh = await req(env, 'PUT', '/v1/vault/header', {
       token: reg.json.access_token,
-      body: { vault_header_json: '{"version":1,"wrapped":"opaque"}' },
+      body: {
+        vault_header_json:
+          '{"version":1,"vault_id":"01950000-0000-7000-8000-000000000001","wrapped":"opaque"}',
+      },
     });
     expect(vh.status).toBe(200);
-    expect(vh.json.vault_header_json).toBe('{"version":1,"wrapped":"opaque"}');
+    expect(vh.json.vault_header_json).toContain('01950000-0000-7000-8000-000000000001');
+
+    // Overwriting with a different vault_id must fail with 409
+    const vhConflict = await req(env, 'PUT', '/v1/vault/header', {
+      token: reg.json.access_token,
+      body: {
+        vault_header_json:
+          '{"version":1,"vault_id":"01950000-0000-7000-8000-000000000002","wrapped":"other"}',
+      },
+    });
+    expect(vhConflict.status).toBe(409);
 
     // 3. Push two encrypted envelopes
     const op1 = generateUuidV7();
     const op2 = generateUuidV7();
+    const ct1 = [10, 20, 30, 40, 50, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12];
+    const ct2 = [99, 88, 77, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
     const push = await req(env, 'POST', '/v1/sync/push', {
       token: reg.json.access_token,
       body: {
@@ -258,7 +273,7 @@ describe('sutra-sync Cloudflare Worker', () => {
             hlc_ms: 1_766_600_000_001,
             hlc_counter: 0,
             nonce: Array(24).fill(7),
-            ciphertext: [10, 20, 30, 40, 50],
+            ciphertext: ct1,
           },
           {
             op_id: op2,
@@ -267,7 +282,7 @@ describe('sutra-sync Cloudflare Worker', () => {
             hlc_ms: 1_766_600_000_002,
             hlc_counter: 1,
             nonce: Array(24).fill(9),
-            ciphertext: [99, 88, 77],
+            ciphertext: ct2,
           },
         ],
       },
@@ -300,7 +315,7 @@ describe('sutra-sync Cloudflare Worker', () => {
     // 5. Device B fetches VaultHeader and pulls paginated envelopes
     const vhGet = await req(env, 'GET', '/v1/vault/header', { token: loginB.json.access_token });
     expect(vhGet.status).toBe(200);
-    expect(vhGet.json.vault_header_json).toBe('{"version":1,"wrapped":"opaque"}');
+    expect(vhGet.json.vault_header_json).toContain('01950000-0000-7000-8000-000000000001');
 
     const page1 = await req(env, 'GET', '/v1/sync/pull?after_seq=0&limit=1', {
       token: loginB.json.access_token,
@@ -311,7 +326,7 @@ describe('sutra-sync Cloudflare Worker', () => {
     expect(page1.json.envelopes).toHaveLength(1);
     expect(page1.json.envelopes[0].envelope.op_id).toBe(op1);
     expect(page1.json.envelopes[0].envelope.nonce).toEqual(Array(24).fill(7));
-    expect(page1.json.envelopes[0].envelope.ciphertext).toEqual([10, 20, 30, 40, 50]);
+    expect(page1.json.envelopes[0].envelope.ciphertext).toEqual(ct1);
 
     const page2 = await req(env, 'GET', '/v1/sync/pull?after_seq=1&limit=10', {
       token: loginB.json.access_token,

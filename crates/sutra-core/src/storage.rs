@@ -9,14 +9,18 @@ use crate::model::{
     HankoStamp, SpreadEntry, SpreadSide,
 };
 use crate::{SutraError, SutraResult};
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use sutra_protocol::{BookId, EntryId};
 use uuid::Uuid;
 
-const CURRENT_SCHEMA_VERSION: i32 = 2;
+const CURRENT_SCHEMA_VERSION: i32 = 3;
+
+fn format_utc_ms(dt: DateTime<Utc>) -> String {
+    dt.to_rfc3339_opts(SecondsFormat::Nanos, true)
+}
 
 /// Full-text search hit returned by `JournalStore::search_entries`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -62,7 +66,8 @@ impl JournalStore {
 
     fn initialize(conn: Connection) -> SutraResult<Self> {
         conn.execute_batch(
-            "PRAGMA journal_mode = WAL;
+            "PRAGMA busy_timeout = 5000;
+             PRAGMA journal_mode = WAL;
              PRAGMA synchronous = NORMAL;
              PRAGMA foreign_keys = ON;",
         )
@@ -70,10 +75,29 @@ impl JournalStore {
 
         run_migrations(&conn)?;
 
+        // Seed HLC state from persisted outbox + LWW table so restarts never regress HLCs.
+        let (last_hlc_ms, last_hlc_counter): (i64, u32) = conn
+            .query_row(
+                "SELECT hlc_ms, hlc_counter FROM (
+                    SELECT hlc_ms, hlc_counter FROM sync_outbox
+                    UNION ALL
+                    SELECT hlc_ms, hlc_counter FROM sync_record_hlc
+                 ) ORDER BY hlc_ms DESC, hlc_counter DESC LIMIT 1",
+                [],
+                |row| {
+                    let ms: i64 = row.get(0)?;
+                    let ctr: i64 = row.get(1)?;
+                    Ok((ms, u32::try_from(ctr).unwrap_or(0)))
+                },
+            )
+            .optional()
+            .map_err(db_err)?
+            .unwrap_or((0, 0));
+
         Ok(Self {
             conn,
-            last_hlc_ms: 0,
-            last_hlc_counter: 0,
+            last_hlc_ms,
+            last_hlc_counter,
         })
     }
 
@@ -187,6 +211,7 @@ impl JournalStore {
         .map_err(db_err)?;
 
         enqueue_outbox(&tx, "book", book.id.0, hlc_ms, hlc_counter, &payload_json)?;
+        record_local_hlc(&tx, "book", book.id.0, hlc_ms, hlc_counter)?;
         tx.commit().map_err(db_err)?;
         Ok(())
     }
@@ -244,6 +269,7 @@ impl JournalStore {
         if affected > 0 {
             let tombstone = serde_json::json!({ "deleted": true, "id": id.0 }).to_string();
             enqueue_outbox(&tx, "book_delete", id.0, hlc_ms, hlc_counter, &tombstone)?;
+            record_local_hlc(&tx, "book", id.0, hlc_ms, hlc_counter)?;
         }
         tx.commit().map_err(db_err)?;
         Ok(affected > 0)
@@ -255,7 +281,25 @@ impl JournalStore {
 
     /// Inserts or updates a daily spread, updates its `FTS5` search document, and logs a sync op.
     pub fn upsert_entry(&mut self, entry: &SpreadEntry, now: DateTime<Utc>) -> SutraResult<()> {
+        self.upsert_entry_inner(entry, now, false)
+    }
+
+    fn upsert_entry_inner(
+        &mut self,
+        entry: &SpreadEntry,
+        now: DateTime<Utc>,
+        allow_locked_edit: bool,
+    ) -> SutraResult<()> {
         entry.validate()?;
+        if !allow_locked_edit {
+            if let Some(existing) = self.get_entry_raw(entry.id)? {
+                if existing.is_time_capsule_locked(now) {
+                    return Err(SutraError::Validation(
+                        "cannot edit a sealed time capsule before its unlock date".to_string(),
+                    ));
+                }
+            }
+        }
         let (hlc_ms, hlc_counter) = self.next_hlc();
 
         let extra_pages_json = serde_json::to_string(&entry.extra_pages).map_err(serde_err)?;
@@ -314,19 +358,20 @@ impl JournalStore {
                 entry.body_feel,
                 hanko_json,
                 entry.sealed_flap,
-                entry.time_capsule_unlock_at.map(|ts| ts.to_rfc3339()),
+                entry.time_capsule_unlock_at.map(format_utc_ms),
                 i32::from(entry.is_bookmarked),
-                entry.burned_at.map(|ts| ts.to_rfc3339()),
+                entry.burned_at.map(format_utc_ms),
                 tags_json,
                 i64::try_from(entry.version).unwrap_or(i64::MAX),
-                entry.created_at.to_rfc3339(),
-                entry.updated_at.to_rfc3339(),
+                format_utc_ms(entry.created_at),
+                format_utc_ms(entry.updated_at),
             ],
         )
         .map_err(db_err)?;
 
         sync_fts_row(&tx, entry, now)?;
         enqueue_outbox(&tx, "entry", entry.id.0, hlc_ms, hlc_counter, &payload_json)?;
+        record_local_hlc(&tx, "entry", entry.id.0, hlc_ms, hlc_counter)?;
         tx.commit().map_err(db_err)?;
         Ok(())
     }
@@ -434,13 +479,14 @@ impl JournalStore {
         entry.is_bookmarked = bookmarked;
         entry.updated_at = now;
         entry.version = entry.version.saturating_add(1);
-        self.upsert_entry(&entry, now)?;
+        self.upsert_entry_inner(&entry, now, true)?;
         Ok(true)
     }
 
     /// Performs the Impermanence ("Let Go") burn ritual on a spread.
     ///
-    /// - `hard_wipe = true`: permanently wipes text, continuation pages, sealed flap, and attachments.
+    /// - `hard_wipe = true`: permanently wipes text, continuation pages, sealed flap, and attachments
+    ///   atomically, enqueues attachment delete tombstones for peers, and purges prior outbox rows.
     /// - `hard_wipe = false`: stamps `burned_at` and removes the spread from `FTS5` search.
     pub fn burn_entry(&mut self, entry_id: EntryId, hard_wipe: bool) -> SutraResult<bool> {
         let Some(mut entry) = self.get_entry_raw(entry_id)? else {
@@ -451,22 +497,86 @@ impl JournalStore {
         entry.updated_at = now;
         entry.version = entry.version.saturating_add(1);
 
-        if hard_wipe {
+        let att_ids_to_wipe: Vec<Uuid> = if hard_wipe {
             entry.day_narrative.clear();
             entry.truth_narrative.clear();
             entry.extra_pages.clear();
             entry.body_feel.clear();
             entry.sealed_flap = None;
             entry.tags.clear();
-            self.conn
-                .execute(
-                    "DELETE FROM attachments WHERE entry_id = ?1",
-                    params![entry_id.0.to_string()],
-                )
-                .map_err(db_err)?;
+            self.list_attachments(entry_id)?
+                .into_iter()
+                .map(|a| a.id)
+                .collect()
+        } else {
+            Vec::new()
+        };
+
+        let mut att_hlcs = Vec::with_capacity(att_ids_to_wipe.len());
+        for _ in &att_ids_to_wipe {
+            att_hlcs.push(self.next_hlc());
+        }
+        let (entry_hlc_ms, entry_hlc_counter) = self.next_hlc();
+
+        let extra_pages_json = serde_json::to_string(&entry.extra_pages).map_err(serde_err)?;
+        let emotions_json = serde_json::to_string(&entry.emotions).map_err(serde_err)?;
+        let hanko_json = entry
+            .hanko_stamp
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()
+            .map_err(serde_err)?;
+        let tags_json = serde_json::to_string(&entry.tags).map_err(serde_err)?;
+        let payload_json = serde_json::to_string(&entry).map_err(serde_err)?;
+
+        let tx = self.conn.transaction().map_err(db_err)?;
+
+        if hard_wipe {
+            wipe_entry_attachments_tx(&tx, entry_id, &att_ids_to_wipe, &att_hlcs)?;
         }
 
-        self.upsert_entry(&entry, now)?;
+        tx.execute(
+            "UPDATE entries SET
+                day_narrative = ?2,
+                truth_narrative = ?3,
+                extra_pages_json = ?4,
+                emotions_json = ?5,
+                body_feel = ?6,
+                hanko_stamp_json = ?7,
+                sealed_flap = ?8,
+                burned_at = ?9,
+                tags_json = ?10,
+                version = ?11,
+                updated_at = ?12
+             WHERE id = ?1",
+            params![
+                entry.id.0.to_string(),
+                entry.day_narrative,
+                entry.truth_narrative,
+                extra_pages_json,
+                emotions_json,
+                entry.body_feel,
+                hanko_json,
+                entry.sealed_flap,
+                entry.burned_at.map(format_utc_ms),
+                tags_json,
+                i64::try_from(entry.version).unwrap_or(i64::MAX),
+                format_utc_ms(entry.updated_at),
+            ],
+        )
+        .map_err(db_err)?;
+
+        sync_fts_row(&tx, &entry, now)?;
+        enqueue_outbox(
+            &tx,
+            "entry",
+            entry.id.0,
+            entry_hlc_ms,
+            entry_hlc_counter,
+            &payload_json,
+        )?;
+        record_local_hlc(&tx, "entry", entry.id.0, entry_hlc_ms, entry_hlc_counter)?;
+        tx.commit().map_err(db_err)?;
         Ok(true)
     }
 
@@ -508,6 +618,7 @@ impl JournalStore {
             hlc_counter,
             &payload_json,
         )?;
+        record_local_hlc(&tx, "attachment", attachment.id, hlc_ms, hlc_counter)?;
         tx.commit().map_err(db_err)?;
         Ok(())
     }
@@ -551,6 +662,7 @@ impl JournalStore {
                 hlc_counter,
                 &tombstone,
             )?;
+            record_local_hlc(&tx, "attachment", id, hlc_ms, hlc_counter)?;
         }
         tx.commit().map_err(db_err)?;
         Ok(affected > 0)
@@ -568,13 +680,18 @@ impl JournalStore {
         limit: usize,
         now: DateTime<Utc>,
     ) -> SutraResult<Vec<SearchHit>> {
-        let trimmed = query.trim();
-        if trimmed.is_empty() || limit == 0 {
+        let Some(safe_query) = build_safe_fts_query(query) else {
+            return Ok(Vec::new());
+        };
+        if limit == 0 {
             return Ok(Vec::new());
         }
 
+        // Index any time-capsule entries whose unlock timestamp has now passed.
+        self.reindex_newly_unlocked_capsules(now)?;
+
         let limit_i64 = i64::try_from(limit).unwrap_or(100);
-        let now_rfc3339 = now.to_rfc3339();
+        let now_rfc3339 = format_utc_ms(now);
 
         let sql = if book_filter.is_some() {
             "SELECT e.id, e.book_id, e.entry_date, e.title,
@@ -606,7 +723,7 @@ impl JournalStore {
         if let Some(book_id) = book_filter {
             let rows = stmt
                 .query_map(
-                    params![trimmed, book_id.0.to_string(), now_rfc3339, limit_i64],
+                    params![safe_query, book_id.0.to_string(), now_rfc3339, limit_i64],
                     row_to_search_hit,
                 )
                 .map_err(db_err)?;
@@ -615,7 +732,10 @@ impl JournalStore {
             }
         } else {
             let rows = stmt
-                .query_map(params![trimmed, now_rfc3339, limit_i64], row_to_search_hit)
+                .query_map(
+                    params![safe_query, now_rfc3339, limit_i64],
+                    row_to_search_hit,
+                )
                 .map_err(db_err)?;
             for item in rows {
                 hits.push(item.map_err(db_err)??);
@@ -623,6 +743,30 @@ impl JournalStore {
         }
 
         Ok(hits)
+    }
+
+    fn reindex_newly_unlocked_capsules(&self, now: DateTime<Utc>) -> SutraResult<()> {
+        let mut stmt = self
+            .conn
+            .prepare(&format!(
+                "{ENTRY_SELECT_SQL}
+                 WHERE burned_at IS NULL
+                   AND time_capsule_unlock_at IS NOT NULL
+                   AND id NOT IN (SELECT entry_id FROM entries_fts)"
+            ))
+            .map_err(db_err)?;
+        let rows = stmt.query_map([], row_to_entry).map_err(db_err)?;
+        let mut unlocked = Vec::new();
+        for item in rows {
+            let entry = item.map_err(db_err)??;
+            if !entry.is_time_capsule_locked(now) {
+                unlocked.push(entry);
+            }
+        }
+        for entry in &unlocked {
+            insert_fts_document(&self.conn, entry)?;
+        }
+        Ok(())
     }
 
     // ---------------------------------------------------------------------
@@ -715,43 +859,70 @@ impl JournalStore {
         }
 
         let mut queued = 0usize;
-        let tx = self.conn.transaction().map_err(db_err)?;
         let now_ms = Utc::now().timestamp_millis();
-        let mut counter = 0u32;
+        let base_ms = now_ms.max(self.last_hlc_ms);
+        let mut counter = if base_ms == self.last_hlc_ms {
+            self.last_hlc_counter.saturating_add(1)
+        } else {
+            0
+        };
+
+        let tx = self.conn.transaction().map_err(db_err)?;
 
         for book in &books {
+            if has_pending_outbox(&tx, "book", book.id.0)? {
+                continue;
+            }
             let payload = serde_json::to_string(book).map_err(serde_err)?;
-            enqueue_outbox(&tx, "book", book.id.0, now_ms, counter, &payload)?;
+            enqueue_outbox(&tx, "book", book.id.0, base_ms, counter, &payload)?;
+            record_local_hlc(&tx, "book", book.id.0, base_ms, counter)?;
             counter = counter.saturating_add(1);
             queued += 1;
         }
         for entry in &all_entries {
+            if has_pending_outbox(&tx, "entry", entry.id.0)? {
+                continue;
+            }
             let payload = serde_json::to_string(entry).map_err(serde_err)?;
-            enqueue_outbox(&tx, "entry", entry.id.0, now_ms, counter, &payload)?;
+            enqueue_outbox(&tx, "entry", entry.id.0, base_ms, counter, &payload)?;
+            record_local_hlc(&tx, "entry", entry.id.0, base_ms, counter)?;
             counter = counter.saturating_add(1);
             queued += 1;
         }
         for att in &all_attachments {
+            if has_pending_outbox(&tx, "attachment", att.id)? {
+                continue;
+            }
             let payload = serde_json::to_string(att).map_err(serde_err)?;
-            enqueue_outbox(&tx, "attachment", att.id, now_ms, counter, &payload)?;
+            enqueue_outbox(&tx, "attachment", att.id, base_ms, counter, &payload)?;
+            record_local_hlc(&tx, "attachment", att.id, base_ms, counter)?;
             counter = counter.saturating_add(1);
             queued += 1;
         }
 
         tx.commit().map_err(db_err)?;
-        if now_ms >= self.last_hlc_ms {
-            self.last_hlc_ms = now_ms;
+        if queued > 0 {
+            self.last_hlc_ms = base_ms;
             self.last_hlc_counter = counter;
         }
         Ok(queued)
     }
 
-    /// Applies a decrypted remote mutation received from a peer device via HLC Last-Write-Wins
-    /// without re-enqueuing it to `sync_outbox`.
+    /// Clears all pending outbox rows (used before joining an existing remote account on a fresh device).
+    pub fn clear_pending_outbox(&mut self) -> SutraResult<usize> {
+        self.conn
+            .execute("DELETE FROM sync_outbox WHERE synced = 0", [])
+            .map_err(db_err)
+    }
+
+    /// Applies a decrypted remote mutation received from a peer device via deterministic HLC
+    /// Last-Write-Wins without re-enqueuing it to `sync_outbox`.
+    #[allow(clippy::too_many_arguments)]
     pub fn apply_remote_mutation(
         &mut self,
         record_kind: &str,
         record_id: Uuid,
+        origin_device_id: &str,
         hlc_ms: i64,
         hlc_counter: u32,
         payload_json: &str,
@@ -777,26 +948,27 @@ impl JournalStore {
         }
 
         let tx = self.conn.transaction().map_err(db_err)?;
-        let prev_hlc: Option<(i64, i64)> = tx
+        let prev_hlc: Option<(i64, i64, String)> = tx
             .query_row(
-                "SELECT hlc_ms, hlc_counter FROM sync_record_hlc
+                "SELECT hlc_ms, hlc_counter, device_id FROM sync_record_hlc
                  WHERE record_kind = ?1 AND record_id = ?2",
                 params![lww_kind, record_id.to_string()],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()
             .map_err(db_err)?;
 
-        if let Some((prev_ms, prev_ctr)) = prev_hlc {
-            let incoming = (hlc_ms, i64::from(hlc_counter));
-            if incoming < (prev_ms, prev_ctr) {
+        if let Some((prev_ms, prev_ctr, prev_dev)) = prev_hlc {
+            let incoming = (hlc_ms, i64::from(hlc_counter), origin_device_id);
+            let existing = (prev_ms, prev_ctr, prev_dev.as_str());
+            if incoming <= existing {
                 tx.commit().map_err(db_err)?;
                 return Ok(false);
             }
         }
 
-        match record_kind {
-            "book" => apply_remote_book(&tx, payload_json)?,
+        let applied = match record_kind {
+            "book" => apply_remote_book(&tx, record_id, payload_json)?,
             "book_delete" => {
                 let id_str = record_id.to_string();
                 tx.execute(
@@ -806,46 +978,50 @@ impl JournalStore {
                 .map_err(db_err)?;
                 tx.execute("DELETE FROM books WHERE id = ?1", params![id_str])
                     .map_err(db_err)?;
+                true
             }
-            "entry" => apply_remote_entry(&tx, payload_json, now)?,
-            "attachment" => apply_remote_attachment(&tx, payload_json)?,
+            "entry" => apply_remote_entry(&tx, record_id, payload_json, now)?,
+            "attachment" => apply_remote_attachment(&tx, record_id, payload_json)?,
             "attachment_delete" => {
                 tx.execute(
                     "DELETE FROM attachments WHERE id = ?1",
                     params![record_id.to_string()],
                 )
                 .map_err(db_err)?;
+                true
             }
-            _ => {}
-        }
+            _ => false,
+        };
 
         tx.execute(
-            "INSERT INTO sync_record_hlc (record_kind, record_id, hlc_ms, hlc_counter)
-             VALUES (?1, ?2, ?3, ?4)
+            "INSERT INTO sync_record_hlc (record_kind, record_id, hlc_ms, hlc_counter, device_id)
+             VALUES (?1, ?2, ?3, ?4, ?5)
              ON CONFLICT(record_kind, record_id) DO UPDATE SET
                 hlc_ms = excluded.hlc_ms,
-                hlc_counter = excluded.hlc_counter",
+                hlc_counter = excluded.hlc_counter,
+                device_id = excluded.device_id",
             params![
                 lww_kind,
                 record_id.to_string(),
                 hlc_ms,
-                i64::from(hlc_counter)
+                i64::from(hlc_counter),
+                origin_device_id,
             ],
         )
         .map_err(db_err)?;
 
         tx.commit().map_err(db_err)?;
-        Ok(true)
+        Ok(applied)
     }
 
-    /// Marks the given outbox operation IDs as synced after server acknowledgment.
+    /// Deletes acknowledged outbox operations so historical plaintext never lingers in `sync_outbox`.
     pub fn mark_outbox_synced(&mut self, op_ids: &[Uuid]) -> SutraResult<usize> {
         let tx = self.conn.transaction().map_err(db_err)?;
         let mut marked = 0usize;
         for op_id in op_ids {
             marked += tx
                 .execute(
-                    "UPDATE sync_outbox SET synced = 1 WHERE op_id = ?1",
+                    "DELETE FROM sync_outbox WHERE op_id = ?1",
                     params![op_id.to_string()],
                 )
                 .map_err(db_err)?;
@@ -862,97 +1038,127 @@ const ENTRY_SELECT_SQL: &str = "SELECT
     is_bookmarked, burned_at, tags_json, version, created_at, updated_at
 FROM entries";
 
+const SCHEMA_V1_SQL: &str = "CREATE TABLE IF NOT EXISTS vault_meta (
+    key TEXT PRIMARY KEY NOT NULL,
+    value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS books (
+    id TEXT PRIMARY KEY NOT NULL,
+    title TEXT NOT NULL,
+    subtitle TEXT NOT NULL,
+    theme TEXT NOT NULL,
+    cover_fabric TEXT NOT NULL,
+    seal_inscription TEXT NOT NULL,
+    cover_ascii TEXT NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    is_archived INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS entries (
+    id TEXT PRIMARY KEY NOT NULL,
+    book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    entry_date TEXT NOT NULL,
+    title TEXT NOT NULL,
+    day_narrative TEXT NOT NULL,
+    truth_narrative TEXT NOT NULL,
+    extra_pages_json TEXT NOT NULL,
+    emotions_json TEXT NOT NULL,
+    energy_level INTEGER,
+    calm_level INTEGER,
+    body_feel TEXT NOT NULL,
+    hanko_stamp_json TEXT,
+    sealed_flap TEXT,
+    time_capsule_unlock_at TEXT,
+    is_bookmarked INTEGER NOT NULL DEFAULT 0,
+    burned_at TEXT,
+    tags_json TEXT NOT NULL,
+    version INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_entries_book_date ON entries(book_id, entry_date);
+CREATE INDEX IF NOT EXISTS idx_entries_bookmarked ON entries(book_id, is_bookmarked);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS entries_fts USING fts5(
+    entry_id UNINDEXED,
+    book_id UNINDEXED,
+    title,
+    day_narrative,
+    truth_narrative,
+    body_feel,
+    tags_text
+);
+
+CREATE TABLE IF NOT EXISTS attachments (
+    id TEXT PRIMARY KEY NOT NULL,
+    entry_id TEXT NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    side TEXT NOT NULL,
+    title TEXT NOT NULL,
+    ascii_payload TEXT,
+    blob_ref TEXT,
+    duration_ms INTEGER,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_attachments_entry ON attachments(entry_id);
+
+CREATE TABLE IF NOT EXISTS sync_outbox (
+    op_id TEXT PRIMARY KEY NOT NULL,
+    record_kind TEXT NOT NULL,
+    record_id TEXT NOT NULL,
+    hlc_ms INTEGER NOT NULL,
+    hlc_counter INTEGER NOT NULL,
+    payload_json TEXT NOT NULL,
+    synced INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_sync_outbox_pending
+    ON sync_outbox(synced, hlc_ms, hlc_counter);";
+
+fn wipe_entry_attachments_tx(
+    tx: &Transaction<'_>,
+    entry_id: EntryId,
+    att_ids: &[Uuid],
+    att_hlcs: &[(i64, u32)],
+) -> SutraResult<()> {
+    for (att_id, (hlc_ms, hlc_ctr)) in att_ids.iter().zip(att_hlcs.iter()) {
+        tx.execute(
+            "DELETE FROM attachments WHERE id = ?1",
+            params![att_id.to_string()],
+        )
+        .map_err(db_err)?;
+        let tombstone = serde_json::json!({ "deleted": true, "id": att_id }).to_string();
+        enqueue_outbox(
+            tx,
+            "attachment_delete",
+            *att_id,
+            *hlc_ms,
+            *hlc_ctr,
+            &tombstone,
+        )?;
+        record_local_hlc(tx, "attachment", *att_id, *hlc_ms, *hlc_ctr)?;
+    }
+    // Purge any prior plaintext snapshots of this burned entry from the local outbox.
+    tx.execute(
+        "DELETE FROM sync_outbox WHERE record_id = ?1",
+        params![entry_id.0.to_string()],
+    )
+    .map_err(db_err)?;
+    Ok(())
+}
+
 fn run_migrations(conn: &Connection) -> SutraResult<()> {
     let version: i32 = conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .map_err(db_err)?;
 
     if version < 1 {
-        conn.execute_batch(
-            "CREATE TABLE IF NOT EXISTS vault_meta (
-                key TEXT PRIMARY KEY NOT NULL,
-                value TEXT NOT NULL
-            );
-
-            CREATE TABLE IF NOT EXISTS books (
-                id TEXT PRIMARY KEY NOT NULL,
-                title TEXT NOT NULL,
-                subtitle TEXT NOT NULL,
-                theme TEXT NOT NULL,
-                cover_fabric TEXT NOT NULL,
-                seal_inscription TEXT NOT NULL,
-                cover_ascii TEXT NOT NULL,
-                sort_order INTEGER NOT NULL DEFAULT 0,
-                is_archived INTEGER NOT NULL DEFAULT 0,
-                created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL
-            );
-
-            CREATE TABLE IF NOT EXISTS entries (
-                id TEXT PRIMARY KEY NOT NULL,
-                book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
-                entry_date TEXT NOT NULL,
-                title TEXT NOT NULL,
-                day_narrative TEXT NOT NULL,
-                truth_narrative TEXT NOT NULL,
-                extra_pages_json TEXT NOT NULL,
-                emotions_json TEXT NOT NULL,
-                energy_level INTEGER,
-                calm_level INTEGER,
-                body_feel TEXT NOT NULL,
-                hanko_stamp_json TEXT,
-                sealed_flap TEXT,
-                time_capsule_unlock_at TEXT,
-                is_bookmarked INTEGER NOT NULL DEFAULT 0,
-                burned_at TEXT,
-                tags_json TEXT NOT NULL,
-                version INTEGER NOT NULL DEFAULT 1,
-                created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL
-            );
-
-            CREATE INDEX IF NOT EXISTS idx_entries_book_date ON entries(book_id, entry_date);
-            CREATE INDEX IF NOT EXISTS idx_entries_bookmarked ON entries(book_id, is_bookmarked);
-
-            CREATE VIRTUAL TABLE IF NOT EXISTS entries_fts USING fts5(
-                entry_id UNINDEXED,
-                book_id UNINDEXED,
-                title,
-                day_narrative,
-                truth_narrative,
-                body_feel,
-                tags_text
-            );
-
-            CREATE TABLE IF NOT EXISTS attachments (
-                id TEXT PRIMARY KEY NOT NULL,
-                entry_id TEXT NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
-                kind TEXT NOT NULL,
-                side TEXT NOT NULL,
-                title TEXT NOT NULL,
-                ascii_payload TEXT,
-                blob_ref TEXT,
-                duration_ms INTEGER,
-                created_at TEXT NOT NULL
-            );
-
-            CREATE INDEX IF NOT EXISTS idx_attachments_entry ON attachments(entry_id);
-
-            CREATE TABLE IF NOT EXISTS sync_outbox (
-                op_id TEXT PRIMARY KEY NOT NULL,
-                record_kind TEXT NOT NULL,
-                record_id TEXT NOT NULL,
-                hlc_ms INTEGER NOT NULL,
-                hlc_counter INTEGER NOT NULL,
-                payload_json TEXT NOT NULL,
-                synced INTEGER NOT NULL DEFAULT 0
-            );
-
-            CREATE INDEX IF NOT EXISTS idx_sync_outbox_pending
-                ON sync_outbox(synced, hlc_ms, hlc_counter);",
-        )
-        .map_err(db_err)?;
-
+        conn.execute_batch(SCHEMA_V1_SQL).map_err(db_err)?;
         conn.execute_batch("PRAGMA user_version = 1;")
             .map_err(db_err)?;
     }
@@ -965,9 +1171,26 @@ fn run_migrations(conn: &Connection) -> SutraResult<()> {
                 hlc_ms INTEGER NOT NULL,
                 hlc_counter INTEGER NOT NULL,
                 PRIMARY KEY (record_kind, record_id)
-            );",
+            );
+            PRAGMA user_version = 2;",
         )
         .map_err(db_err)?;
+    }
+
+    if version < 3 {
+        let has_device_col: bool = conn
+            .prepare("PRAGMA table_info(sync_record_hlc)")
+            .map_err(db_err)?
+            .query_map([], |row| row.get::<_, String>(1))
+            .map_err(db_err)?
+            .filter_map(Result::ok)
+            .any(|name| name == "device_id");
+        if !has_device_col {
+            conn.execute_batch(
+                "ALTER TABLE sync_record_hlc ADD COLUMN device_id TEXT NOT NULL DEFAULT '';",
+            )
+            .map_err(db_err)?;
+        }
         conn.execute_batch(&format!("PRAGMA user_version = {CURRENT_SCHEMA_VERSION};"))
             .map_err(db_err)?;
     }
@@ -975,8 +1198,22 @@ fn run_migrations(conn: &Connection) -> SutraResult<()> {
     Ok(())
 }
 
-fn apply_remote_book(tx: &Transaction<'_>, payload_json: &str) -> SutraResult<()> {
+fn apply_remote_book(
+    tx: &Transaction<'_>,
+    expected_id: Uuid,
+    payload_json: &str,
+) -> SutraResult<bool> {
     let book: Book = serde_json::from_str(payload_json).map_err(serde_err)?;
+    if book.id.0 != expected_id {
+        return Err(SutraError::Sync(
+            "remote book payload id does not match envelope record_id".to_string(),
+        ));
+    }
+    if book.title.trim().is_empty() {
+        return Err(SutraError::Validation(
+            "remote book title must not be empty".to_string(),
+        ));
+    }
     let theme_json = serde_json::to_string(&book.theme).map_err(serde_err)?;
     let fabric_json = serde_json::to_string(&book.cover_fabric).map_err(serde_err)?;
     tx.execute(
@@ -1004,20 +1241,42 @@ fn apply_remote_book(tx: &Transaction<'_>, payload_json: &str) -> SutraResult<()
             book.cover_ascii,
             book.sort_order,
             i32::from(book.is_archived),
-            book.created_at.to_rfc3339(),
-            book.updated_at.to_rfc3339(),
+            format_utc_ms(book.created_at),
+            format_utc_ms(book.updated_at),
         ],
     )
     .map_err(db_err)?;
-    Ok(())
+    Ok(true)
 }
 
 fn apply_remote_entry(
     tx: &Transaction<'_>,
+    expected_id: Uuid,
     payload_json: &str,
     now: DateTime<Utc>,
-) -> SutraResult<()> {
+) -> SutraResult<bool> {
     let entry: SpreadEntry = serde_json::from_str(payload_json).map_err(serde_err)?;
+    if entry.id.0 != expected_id {
+        return Err(SutraError::Sync(
+            "remote entry payload id does not match envelope record_id".to_string(),
+        ));
+    }
+    entry.validate()?;
+
+    // Skip orphaned entry if its parent book was deleted or does not exist locally (prevents FK deadlock).
+    let book_exists: bool = tx
+        .query_row(
+            "SELECT 1 FROM books WHERE id = ?1",
+            params![entry.book_id.0.to_string()],
+            |_| Ok(()),
+        )
+        .optional()
+        .map_err(db_err)?
+        .is_some();
+    if !book_exists {
+        return Ok(false);
+    }
+
     let extra_pages_json = serde_json::to_string(&entry.extra_pages).map_err(serde_err)?;
     let emotions_json = serde_json::to_string(&entry.emotions).map_err(serde_err)?;
     let hanko_json = entry
@@ -1071,22 +1330,59 @@ fn apply_remote_entry(
             entry.body_feel,
             hanko_json,
             entry.sealed_flap,
-            entry.time_capsule_unlock_at.map(|ts| ts.to_rfc3339()),
+            entry.time_capsule_unlock_at.map(format_utc_ms),
             i32::from(entry.is_bookmarked),
-            entry.burned_at.map(|ts| ts.to_rfc3339()),
+            entry.burned_at.map(format_utc_ms),
             tags_json,
             i64::try_from(entry.version).unwrap_or(i64::MAX),
-            entry.created_at.to_rfc3339(),
-            entry.updated_at.to_rfc3339(),
+            format_utc_ms(entry.created_at),
+            format_utc_ms(entry.updated_at),
         ],
     )
     .map_err(db_err)?;
+
+    // Mirror hard-wipe burn semantics on peer devices.
+    if entry.burned_at.is_some()
+        && entry.day_narrative.is_empty()
+        && entry.truth_narrative.is_empty()
+        && entry.extra_pages.is_empty()
+    {
+        tx.execute(
+            "DELETE FROM attachments WHERE entry_id = ?1",
+            params![entry.id.0.to_string()],
+        )
+        .map_err(db_err)?;
+    }
+
     sync_fts_row(tx, &entry, now)?;
-    Ok(())
+    Ok(true)
 }
 
-fn apply_remote_attachment(tx: &Transaction<'_>, payload_json: &str) -> SutraResult<()> {
+fn apply_remote_attachment(
+    tx: &Transaction<'_>,
+    expected_id: Uuid,
+    payload_json: &str,
+) -> SutraResult<bool> {
     let attachment: Attachment = serde_json::from_str(payload_json).map_err(serde_err)?;
+    if attachment.id != expected_id {
+        return Err(SutraError::Sync(
+            "remote attachment payload id does not match envelope record_id".to_string(),
+        ));
+    }
+
+    let entry_exists: bool = tx
+        .query_row(
+            "SELECT 1 FROM entries WHERE id = ?1",
+            params![attachment.entry_id.0.to_string()],
+            |_| Ok(()),
+        )
+        .optional()
+        .map_err(db_err)?
+        .is_some();
+    if !entry_exists {
+        return Ok(false);
+    }
+
     let kind_json = serde_json::to_string(&attachment.kind).map_err(serde_err)?;
     let side_json = serde_json::to_string(&attachment.side).map_err(serde_err)?;
     tx.execute(
@@ -1107,7 +1403,58 @@ fn apply_remote_attachment(tx: &Transaction<'_>, payload_json: &str) -> SutraRes
             attachment.ascii_payload,
             attachment.blob_ref,
             attachment.duration_ms.map(i64::from),
-            attachment.created_at.to_rfc3339(),
+            format_utc_ms(attachment.created_at),
+        ],
+    )
+    .map_err(db_err)?;
+    Ok(true)
+}
+
+fn build_safe_fts_query(raw: &str) -> Option<String> {
+    let tokens: Vec<String> = raw
+        .split_whitespace()
+        .filter_map(|word| {
+            let trimmed = word.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(format!("\"{}\"", trimmed.replace('"', "\"\"")))
+            }
+        })
+        .collect();
+    if tokens.is_empty() {
+        None
+    } else {
+        Some(tokens.join(" "))
+    }
+}
+
+fn insert_fts_document(conn: &Connection, entry: &SpreadEntry) -> SutraResult<()> {
+    let extra_text: String = entry
+        .extra_pages
+        .iter()
+        .map(|p| p.body.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let full_day = if extra_text.is_empty() {
+        entry.day_narrative.clone()
+    } else {
+        format!("{}\n{extra_text}", entry.day_narrative)
+    };
+    let tags_text = entry.tags.join(" ");
+
+    conn.execute(
+        "INSERT INTO entries_fts (
+            entry_id, book_id, title, day_narrative, truth_narrative, body_feel, tags_text
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![
+            entry.id.0.to_string(),
+            entry.book_id.0.to_string(),
+            entry.title,
+            full_day,
+            entry.truth_narrative,
+            entry.body_feel,
+            tags_text,
         ],
     )
     .map_err(db_err)?;
@@ -1127,31 +1474,55 @@ fn sync_fts_row(tx: &Transaction<'_>, entry: &SpreadEntry, now: DateTime<Utc>) -
         return Ok(());
     }
 
-    let extra_text: String = entry
-        .extra_pages
-        .iter()
-        .map(|p| p.body.as_str())
-        .collect::<Vec<_>>()
-        .join("\n");
-    let full_day = if extra_text.is_empty() {
-        entry.day_narrative.clone()
-    } else {
-        format!("{}\n{extra_text}", entry.day_narrative)
-    };
-    let tags_text = entry.tags.join(" ");
+    insert_fts_document(tx, entry)
+}
+
+fn has_pending_outbox(
+    tx: &Transaction<'_>,
+    record_kind: &str,
+    record_id: Uuid,
+) -> SutraResult<bool> {
+    let exists: Option<i32> = tx
+        .query_row(
+            "SELECT 1 FROM sync_outbox WHERE synced = 0 AND record_kind = ?1 AND record_id = ?2 LIMIT 1",
+            params![record_kind, record_id.to_string()],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(db_err)?;
+    Ok(exists.is_some())
+}
+
+fn record_local_hlc(
+    tx: &Transaction<'_>,
+    lww_kind: &str,
+    record_id: Uuid,
+    hlc_ms: i64,
+    hlc_counter: u32,
+) -> SutraResult<()> {
+    let local_device: String = tx
+        .query_row(
+            "SELECT value FROM vault_meta WHERE key = 'sync_device_id'",
+            [],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(db_err)?
+        .unwrap_or_default();
 
     tx.execute(
-        "INSERT INTO entries_fts (
-            entry_id, book_id, title, day_narrative, truth_narrative, body_feel, tags_text
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        "INSERT INTO sync_record_hlc (record_kind, record_id, hlc_ms, hlc_counter, device_id)
+         VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT(record_kind, record_id) DO UPDATE SET
+            hlc_ms = excluded.hlc_ms,
+            hlc_counter = excluded.hlc_counter,
+            device_id = excluded.device_id",
         params![
-            entry_id_str,
-            entry.book_id.0.to_string(),
-            entry.title,
-            full_day,
-            entry.truth_narrative,
-            entry.body_feel,
-            tags_text,
+            lww_kind,
+            record_id.to_string(),
+            hlc_ms,
+            i64::from(hlc_counter),
+            local_device,
         ],
     )
     .map_err(db_err)?;
