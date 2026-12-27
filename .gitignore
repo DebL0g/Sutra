@@ -4,6 +4,7 @@
 
 # Node / Frontend
 node_modules/
+.wrangler/
 apps/desktop/dist/
 apps/desktop/.vite/
 apps/desktop/coverage/

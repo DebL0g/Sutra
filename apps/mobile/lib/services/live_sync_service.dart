@@ -2,9 +2,11 @@ import 'dart:async';
 
 import 'package:web_socket_channel/web_socket_channel.dart';
 
-/// Live WebSocket auto-sync watcher for SUTRA Mobile.
-/// Subscribes to `sutra-server`'s `/v1/sync/ws?token=...` channel and invokes
-/// [onRemoteDelta] whenever another device pushes new encrypted envelopes.
+/// Live auto-sync watcher for SUTRA Mobile.
+///
+/// Subscribes to `sutra-server`'s `/v1/sync/ws?token=...` WebSocket for instant
+/// push wake-ups, and seamlessly falls back to gentle 15-second background HTTP
+/// polling when connected to a serverless Cloudflare Worker + D1 relay.
 class LiveSyncService {
   final VoidCallback onRemoteDelta;
   final void Function(bool connected)? onConnectionChanged;
@@ -12,8 +14,11 @@ class LiveSyncService {
   WebSocketChannel? _channel;
   StreamSubscription<dynamic>? _sub;
   Timer? _reconnectTimer;
+  Timer? _pollTimer;
   String? _url;
   int _backoffSec = 2;
+  bool _wsEverOpened = false;
+  int _wsFailures = 0;
   bool _disposed = false;
 
   LiveSyncService({
@@ -27,10 +32,27 @@ class LiveSyncService {
       disconnect();
       return;
     }
-    if (_url == wsUrl && _channel != null) return;
+    if (_url == wsUrl && (_channel != null || _pollTimer != null)) return;
     disconnect();
     _url = wsUrl;
+    _wsEverOpened = false;
+    _wsFailures = 0;
     _open();
+  }
+
+  void _startPollingFallback() {
+    if (_disposed || _url == null || _pollTimer != null) return;
+    onConnectionChanged?.call(true);
+    _pollTimer = Timer.periodic(const Duration(seconds: 15), (_) {
+      if (!_disposed && _url != null) {
+        onRemoteDelta();
+      }
+    });
+  }
+
+  void _stopPollingFallback() {
+    _pollTimer?.cancel();
+    _pollTimer = null;
   }
 
   void _open() {
@@ -38,26 +60,49 @@ class LiveSyncService {
     try {
       final channel = WebSocketChannel.connect(Uri.parse(_url!));
       _channel = channel;
-      _backoffSec = 2;
-      onConnectionChanged?.call(true);
+
+      channel.ready.then((_) {
+        if (_disposed || _channel != channel) return;
+        _wsEverOpened = true;
+        _wsFailures = 0;
+        _backoffSec = 2;
+        _stopPollingFallback();
+        onConnectionChanged?.call(true);
+      }).catchError((_) {
+        // Error is also surfaced via stream onError/onDone.
+      });
 
       _sub = channel.stream.listen(
         (_) => onRemoteDelta(),
-        onError: (_) => _scheduleReconnect(),
-        onDone: _scheduleReconnect,
+        onError: (_) => _handleDrop(),
+        onDone: _handleDrop,
         cancelOnError: true,
       );
     } catch (_) {
-      _scheduleReconnect();
+      _handleDrop();
     }
   }
 
-  void _scheduleReconnect() {
+  void _handleDrop() {
     _sub?.cancel();
     _sub = null;
     _channel = null;
-    onConnectionChanged?.call(false);
-    if (_disposed || _url == null) return;
+    if (_disposed || _url == null) {
+      onConnectionChanged?.call(false);
+      return;
+    }
+
+    if (!_wsEverOpened) {
+      _wsFailures += 1;
+      if (_wsFailures >= 2) {
+        // Serverless HTTP-only relay (e.g., Cloudflare Workers + D1): switch cleanly to 15s polling.
+        _startPollingFallback();
+        return;
+      }
+    } else {
+      onConnectionChanged?.call(false);
+    }
+
     final delay = Duration(seconds: _backoffSec);
     _backoffSec = (_backoffSec * 2).clamp(2, 20);
     _reconnectTimer?.cancel();
@@ -66,6 +111,9 @@ class LiveSyncService {
 
   void disconnect() {
     _url = null;
+    _wsEverOpened = false;
+    _wsFailures = 0;
+    _stopPollingFallback();
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
     _sub?.cancel();

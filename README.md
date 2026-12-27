@@ -98,8 +98,15 @@ When enabled, every entry, mood stamp, photo, and voice memo is encrypted locall
 <p align="center"><img src="docs/screenshots/desktop-sync-vault.png" alt="Encrypted Sync and Vault Modal" width="720"></p>
 
 <details>
-<summary><strong>Self-hosting your own Sync Server (Docker / Fly.io / Render)</strong></summary>
+<summary><strong>Self-hosting your own Sync Server (Free Cloudflare Workers / Docker / Fly.io)</strong></summary>
 
+- **Cloudflare Workers + D1 ($0/month forever, no credit card required — 5 GB SQLite, always awake):**
+  ```bash
+  cd workers/sutra-sync && npm install && npx wrangler login
+  npx wrangler d1 create sutra-sync-db   # paste database_id into wrangler.toml
+  npm run db:migrate:remote
+  npm run deploy
+  ```
 - **Docker Compose (Home PC / NAS / VPS):**
   ```bash
   docker compose up -d
@@ -110,7 +117,6 @@ When enabled, every entry, mood stamp, photo, and voice memo is encrypted locall
   fly volumes create sutra_data --size 1 --region ams
   fly deploy
   ```
-- **Render:** Connect this repository to Render — it detects [`render.yaml`](render.yaml) and [`Dockerfile`](Dockerfile) automatically.
 
 </details>
 
@@ -172,6 +178,8 @@ flutter run
 ├── apps/
 │   ├── desktop/           Windows & Linux desktop app (Tauri v2 + Svelte 5 + TypeScript)
 │   └── mobile/            Android companion app (Flutter + dart:ffi → sutra-ffi)
+├── workers/
+│   └── sutra-sync/        Zero-cost ($0/mo) Cloudflare Workers + D1 sync relay
 ├── docs/screenshots/      Desktop & Android preview captures
 ├── scripts/               Workspace verification scripts (check-all.ps1)
 ├── Dockerfile             Container build for sutra-server
