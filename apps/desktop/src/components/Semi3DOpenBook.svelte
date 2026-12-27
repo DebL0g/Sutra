@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import type {
     Attachment,
     Book,
@@ -112,6 +113,11 @@
   let mediaStream: MediaStream | null = null;
   let recTimer: ReturnType<typeof setInterval> | null = null;
   let activeAudioEl: HTMLAudioElement | null = null;
+  let stopRecordingPromise: Promise<string | null> | null = null;
+  let resolveStopRecording: ((url: string | null) => void) | null = null;
+  let flipTimerA: ReturnType<typeof setTimeout> | null = null;
+  let flipTimerB: ReturnType<typeof setTimeout> | null = null;
+  const cyclingPhotoIds = new Set<string>();
   let lightboxAttachment = $state<Attachment | null>(null);
   let muted = $state(!isSoundEnabled());
   let flippingDir = $state<'next' | 'prev' | null>(null);
@@ -172,21 +178,68 @@
   );
 
   function formatVoiceDur(ms: number | null): string {
-    const secs = Math.round((ms ?? 24000) / 1000);
-    return `0:${String(secs).padStart(2, '0')}`;
+    const secs = Math.max(0, Math.round((ms ?? 24000) / 1000));
+    const mins = Math.floor(secs / 60);
+    const rem = secs % 60;
+    return `${mins}:${String(rem).padStart(2, '0')}`;
+  }
+
+  function cleanupAudioAndMic(): void {
+    recordingMic = false;
+    if (recTimer) {
+      clearInterval(recTimer);
+      recTimer = null;
+    }
+    if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+      try {
+        mediaRecorder.stop();
+      } catch {
+        // ignore stop errors on teardown
+      }
+    }
+    mediaRecorder = null;
+    mediaStream?.getTracks().forEach((t) => t.stop());
+    mediaStream = null;
+    if (resolveStopRecording) {
+      resolveStopRecording(recordedAudioUrl);
+      resolveStopRecording = null;
+    }
+    stopRecordingPromise = null;
+    if (activeAudioEl) {
+      activeAudioEl.pause();
+      activeAudioEl = null;
+    }
+    playingVoiceId = null;
+  }
+
+  onDestroy(() => {
+    cleanupAudioAndMic();
+    if (flipTimerA) clearTimeout(flipTimerA);
+    if (flipTimerB) clearTimeout(flipTimerB);
+  });
+
+  async function stopMicRecording(): Promise<string | null> {
+    recordingMic = false;
+    if (recTimer) {
+      clearInterval(recTimer);
+      recTimer = null;
+    }
+    const waiter = stopRecordingPromise;
+    if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+      mediaRecorder.stop();
+    }
+    mediaStream?.getTracks().forEach((t) => t.stop());
+    mediaStream = null;
+    if (waiter) {
+      return waiter;
+    }
+    return recordedAudioUrl;
   }
 
   async function toggleMicRecording(): Promise<void> {
     micError = null;
     if (recordingMic) {
-      recordingMic = false;
-      if (recTimer) {
-        clearInterval(recTimer);
-        recTimer = null;
-      }
-      mediaRecorder?.stop();
-      mediaStream?.getTracks().forEach((t) => t.stop());
-      mediaStream = null;
+      await stopMicRecording();
       return;
     }
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
@@ -203,6 +256,10 @@
       voiceSeconds = 1;
       recordingMic = true;
 
+      stopRecordingPromise = new Promise<string | null>((resolve) => {
+        resolveStopRecording = resolve;
+      });
+
       recorder.ondataavailable = (ev) => {
         if (ev.data && ev.data.size > 0) chunks.push(ev.data);
       };
@@ -210,9 +267,16 @@
         const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
         const reader = new FileReader();
         reader.onloadend = () => {
-          if (typeof reader.result === 'string') {
-            recordedAudioUrl = reader.result;
-          }
+          const result = typeof reader.result === 'string' ? reader.result : null;
+          recordedAudioUrl = result;
+          resolveStopRecording?.(result);
+          resolveStopRecording = null;
+          stopRecordingPromise = null;
+        };
+        reader.onerror = () => {
+          resolveStopRecording?.(null);
+          resolveStopRecording = null;
+          stopRecordingPromise = null;
         };
         reader.readAsDataURL(blob);
       };
@@ -235,32 +299,36 @@
       playingVoiceId = null;
       return;
     }
-    playingVoiceId = voice.id;
-    if (voice.blob_ref && voice.blob_ref.startsWith('data:audio') && typeof Audio !== 'undefined') {
-      const audio = new Audio(voice.blob_ref);
-      activeAudioEl = audio;
-      audio.onended = () => {
-        playingVoiceId = null;
-        activeAudioEl = null;
-      };
-      void audio.play().catch(() => {
-        // Keep animated visual playback fallback if autoplay is blocked.
-      });
+    if (!voice.blob_ref || !voice.blob_ref.startsWith('data:audio') || typeof Audio === 'undefined') {
+      playingVoiceId = null;
+      return;
     }
+    playingVoiceId = voice.id;
+    const audio = new Audio(voice.blob_ref);
+    activeAudioEl = audio;
+    audio.onended = () => {
+      playingVoiceId = null;
+      activeAudioEl = null;
+    };
+    void audio.play().catch(() => {
+      playingVoiceId = null;
+      activeAudioEl = null;
+    });
   }
 
   async function pinVoiceMemo(): Promise<void> {
-    if (!currentEntry) return;
+    if (!currentEntry || isEntryReadOnly) return;
+    let audioUrl = recordedAudioUrl;
     if (recordingMic) {
-      await toggleMicRecording();
+      audioUrl = await stopMicRecording();
     }
     playPaperTurnSound();
     await onAddAttachment({
       kind: 'voice_memo',
       side: 'left_day',
       title: voiceTitle.trim() || 'Quiet voice reflection',
-      ascii_payload: recordedAudioUrl ? 'recorded_audio' : null,
-      blob_ref: recordedAudioUrl,
+      ascii_payload: audioUrl ? 'recorded_audio' : null,
+      blob_ref: audioUrl,
       duration_ms: Math.max(1, voiceSeconds) * 1000,
     });
     voiceTitle = '';
@@ -279,6 +347,12 @@
         new Date(currentEntry.time_capsule_unlock_at).getTime() > Date.now(),
     ),
   );
+  const isEntryReadOnly = $derived(Boolean(currentEntry?.burned_at || isTimeCapsuleLocked));
+
+  $effect(() => {
+    void currentEntry?.id;
+    flapOpen = false;
+  });
 
   // Subtle Octopath 2.5D diorama tilt (gentle enough that writing stays tack-sharp)
   const bookTilt = $derived(
@@ -297,7 +371,7 @@
   }
 
   function patchEntry(patch: Partial<SpreadEntry>): void {
-    if (!currentEntry) return;
+    if (!currentEntry || isEntryReadOnly) return;
     onUpdateEntry({ ...currentEntry, ...patch });
   }
 
@@ -307,16 +381,18 @@
     if (nextIdx < 0 || nextIdx >= bundles.length) return;
     playPaperTurnSound();
     flippingDir = dir;
-    window.setTimeout(() => {
+    if (flipTimerA) clearTimeout(flipTimerA);
+    if (flipTimerB) clearTimeout(flipTimerB);
+    flipTimerA = setTimeout(() => {
       onSelectIndex(nextIdx);
     }, 125);
-    window.setTimeout(() => {
+    flipTimerB = setTimeout(() => {
       flippingDir = null;
     }, 260);
   }
 
   function selectEverydayMood(mood: EverydayMood): void {
-    if (!currentEntry) return;
+    if (!currentEntry || isEntryReadOnly) return;
     playHankoStampSound();
     setEntryArt(currentEntry.id, mood.artId);
     entryArtOverride = { ...entryArtOverride, [currentEntry.id]: mood.artId };
@@ -334,7 +410,7 @@
   }
 
   function toggleContextTag(tag: string): void {
-    if (!currentEntry) return;
+    if (!currentEntry || isEntryReadOnly) return;
     const exists = currentEntry.tags.includes(tag);
     const nextTags = exists
       ? currentEntry.tags.filter((t) => t !== tag)
@@ -351,7 +427,7 @@
   }
 
   async function addPhotoFile(file: File, side: SpreadSide): Promise<void> {
-    if (!file.type.startsWith('image/')) return;
+    if (isEntryReadOnly || !file.type.startsWith('image/')) return;
     playPaperTurnSound();
     const compactDataUrl = await fileToCompactDataUrl(file, 960);
     const cleanName = file.name.replace(/\.[^.]+$/, '').slice(0, 42) || 'Photo Memory';
@@ -374,6 +450,9 @@
   }
 
   async function handlePaste(e: ClipboardEvent): Promise<void> {
+    if (isEntryReadOnly || burnModalOpen || voicePopoverOpen || notePopoverOpen || moreMenuOpen) {
+      return;
+    }
     const items = e.clipboardData?.items;
     if (!items) return;
     for (const item of items) {
@@ -391,6 +470,7 @@
   async function handleDrop(side: SpreadSide, e: DragEvent): Promise<void> {
     e.preventDefault();
     dragOverSide = null;
+    if (isEntryReadOnly) return;
     const file = e.dataTransfer?.files?.[0];
     if (file && file.type.startsWith('image/')) {
       await addPhotoFile(file, side);
@@ -398,19 +478,27 @@
   }
 
   async function cyclePhotoStyle(att: Attachment, nextStyle: PhotoRenderStyle): Promise<void> {
-    playPaperTurnSound();
-    await onDeleteAttachment(att.id);
-    await onAddAttachment({
-      kind: 'photo_ascii_polaroid',
-      side: att.side,
-      title: att.title,
-      ascii_payload: nextStyle,
-      blob_ref: att.blob_ref,
-      duration_ms: null,
-    });
+    if (isEntryReadOnly || cyclingPhotoIds.has(att.id)) return;
+    cyclingPhotoIds.add(att.id);
+    try {
+      playPaperTurnSound();
+      // Add styled replacement before deleting old attachment so failures never lose the photo.
+      await onAddAttachment({
+        kind: 'photo_ascii_polaroid',
+        side: att.side,
+        title: att.title,
+        ascii_payload: nextStyle,
+        blob_ref: att.blob_ref,
+        duration_ms: null,
+      });
+      await onDeleteAttachment(att.id);
+    } finally {
+      cyclingPhotoIds.delete(att.id);
+    }
   }
 
   async function pinNoteSlip(): Promise<void> {
+    if (isEntryReadOnly) return;
     const clean = noteText.trim();
     if (!clean) return;
     playPaperTurnSound();
@@ -738,35 +826,37 @@
             </header>
 
             <!-- Crisp Eastward x Okami 1-Click Everyday Mood Bar (Hand-Inked Kanji Chops!) -->
-            <div class="everyday-mood-bar" role="radiogroup" aria-label="How did today go?">
-              {#each EVERYDAY_MOODS as mood (mood.id)}
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={activeMood.id === mood.id}
-                  class={['mood-chop-btn', activeMood.id === mood.id && 'selected']}
-                  style="--mood-swatch: {mood.swatch};"
-                  onclick={() => selectEverydayMood(mood)}
-                  title={`${mood.label} — ${mood.hint}`}
-                >
-                  <span class="mood-kanji-seal" aria-hidden="true">{mood.kanji}</span>
-                  <span class="mood-word">{mood.shortLabel}</span>
-                </button>
-              {/each}
-            </div>
+            {#if !isEntryReadOnly}
+              <div class="everyday-mood-bar" role="radiogroup" aria-label="How did today go?">
+                {#each EVERYDAY_MOODS as mood (mood.id)}
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={activeMood.id === mood.id}
+                    class={['mood-chop-btn', activeMood.id === mood.id && 'selected']}
+                    style="--mood-swatch: {mood.swatch};"
+                    onclick={() => selectEverydayMood(mood)}
+                    title={`${mood.label} — ${mood.hint}`}
+                  >
+                    <span class="mood-kanji-seal" aria-hidden="true">{mood.kanji}</span>
+                    <span class="mood-word">{mood.shortLabel}</span>
+                  </button>
+                {/each}
+              </div>
 
-            <!-- Optional 1-Click Everyday Context Tags -->
-            <div class="context-chips" aria-label="Optional context tags">
-              {#each QUICK_CONTEXT_TAGS as tag (tag)}
-                <button
-                  type="button"
-                  class={['ctx-chip', currentEntry.tags.includes(tag) && 'on']}
-                  onclick={() => toggleContextTag(tag)}
-                >
-                  #{tag}
-                </button>
-              {/each}
-            </div>
+              <!-- Optional 1-Click Everyday Context Tags -->
+              <div class="context-chips" aria-label="Optional context tags">
+                {#each QUICK_CONTEXT_TAGS as tag (tag)}
+                  <button
+                    type="button"
+                    class={['ctx-chip', currentEntry.tags.includes(tag) && 'on']}
+                    onclick={() => toggleContextTag(tag)}
+                  >
+                    #{tag}
+                  </button>
+                {/each}
+              </div>
+            {/if}
 
             {#if !currentEntry.burned_at && !isTimeCapsuleLocked}
               <div class="page-scroll">
@@ -829,51 +919,53 @@
             <!-- Quiet 3-Action Page Footer (+ Photo, Note Slip, ... More) + Next Turn -->
             <footer class="folio-bottom right-foot">
               <div class="quiet-tools">
-                <button
-                  type="button"
-                  class="q-tool"
-                  onclick={() => {
-                    photoTargetSide = 'left_day';
-                    photoInputEl?.click();
-                  }}
-                  title="Add a photo (turns into High-Render ASCII, Polaroid, or Sumi Ink Wash)"
-                >
-                  ＋ Photo
-                </button>
-                <button
-                  type="button"
-                  class={['q-tool', voicePopoverOpen && 'active']}
-                  onclick={() => {
-                    voicePopoverOpen = !voicePopoverOpen;
-                    notePopoverOpen = false;
-                    moreMenuOpen = false;
-                  }}
-                >
-                  ＋ Voice
-                </button>
-                <button
-                  type="button"
-                  class={['q-tool', notePopoverOpen && 'active']}
-                  onclick={() => {
-                    notePopoverOpen = !notePopoverOpen;
-                    voicePopoverOpen = false;
-                    moreMenuOpen = false;
-                  }}
-                >
-                  Note Slip
-                </button>
-                <button
-                  type="button"
-                  class={['q-tool', moreMenuOpen && 'active']}
-                  onclick={() => {
-                    moreMenuOpen = !moreMenuOpen;
-                    notePopoverOpen = false;
-                  }}
-                  aria-label="Paper and folio options"
-                  title="Paper tone, secret note, time capsule, burn"
-                >
-                  ···
-                </button>
+                {#if !isEntryReadOnly}
+                  <button
+                    type="button"
+                    class="q-tool"
+                    onclick={() => {
+                      photoTargetSide = 'left_day';
+                      photoInputEl?.click();
+                    }}
+                    title="Add a photo (turns into High-Render ASCII, Polaroid, or Sumi Ink Wash)"
+                  >
+                    ＋ Photo
+                  </button>
+                  <button
+                    type="button"
+                    class={['q-tool', voicePopoverOpen && 'active']}
+                    onclick={() => {
+                      voicePopoverOpen = !voicePopoverOpen;
+                      notePopoverOpen = false;
+                      moreMenuOpen = false;
+                    }}
+                  >
+                    ＋ Voice
+                  </button>
+                  <button
+                    type="button"
+                    class={['q-tool', notePopoverOpen && 'active']}
+                    onclick={() => {
+                      notePopoverOpen = !notePopoverOpen;
+                      voicePopoverOpen = false;
+                      moreMenuOpen = false;
+                    }}
+                  >
+                    Note Slip
+                  </button>
+                  <button
+                    type="button"
+                    class={['q-tool', moreMenuOpen && 'active']}
+                    onclick={() => {
+                      moreMenuOpen = !moreMenuOpen;
+                      notePopoverOpen = false;
+                    }}
+                    aria-label="Paper and folio options"
+                    title="Paper tone, secret note, time capsule, burn"
+                  >
+                    ···
+                  </button>
+                {/if}
               </div>
 
               <div class="foot-nav-right">
@@ -1040,11 +1132,29 @@
     {/if}
 
     {#if voicePopoverOpen}
-      <div class="mini-scrim" role="presentation" onclick={(e) => e.target === e.currentTarget && (voicePopoverOpen = false)}>
+      <div
+        class="mini-scrim"
+        role="presentation"
+        onclick={(e) => {
+          if (e.target === e.currentTarget) {
+            if (recordingMic) void stopMicRecording();
+            voicePopoverOpen = false;
+          }
+        }}
+      >
         <div class="mini-popover" role="dialog" aria-label="Pin Voice Memo Slip">
           <div class="mp-head">
             <strong>Pin a Voice Memo Scroll Slip</strong>
-            <button type="button" onclick={() => (voicePopoverOpen = false)} aria-label="Close Voice Slip">×</button>
+            <button
+              type="button"
+              onclick={() => {
+                if (recordingMic) void stopMicRecording();
+                voicePopoverOpen = false;
+              }}
+              aria-label="Close Voice Slip"
+            >
+              ×
+            </button>
           </div>
           <input
             type="text"
@@ -1061,7 +1171,7 @@
               {recordingMic ? '■ Stop Mic' : '● Record Mic'}
             </button>
             <span>
-              {recordedAudioUrl ? 'Audio Ready · ' : ''}0:{String(voiceSeconds).padStart(2, '0')}
+              {recordedAudioUrl ? 'Audio Ready · ' : ''}{formatVoiceDur(voiceSeconds * 1000)}
             </span>
           </div>
           {#if micError}

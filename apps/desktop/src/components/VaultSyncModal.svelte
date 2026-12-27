@@ -42,9 +42,45 @@
   let errorMsg = $state<string | null>(null);
   let copied = $state(false);
 
+  $effect(() => {
+    if (open) {
+      if (status.vault_initialized && !status.vault_unlocked) {
+        tab = 'vault';
+      }
+    } else {
+      recoveryKeyBanner = null;
+      accountPassword = '';
+      vaultPassphrase = '';
+      confirmPassphrase = '';
+      unlockSecret = '';
+      notice = null;
+      errorMsg = null;
+      copied = false;
+    }
+  });
+
   function clearFeedback(): void {
     notice = null;
     errorMsg = null;
+  }
+
+  async function triggerDisconnect(): Promise<void> {
+    clearFeedback();
+    try {
+      await onDisconnectSync();
+      notice = 'Sync disconnected.';
+    } catch (err) {
+      errorMsg = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  async function triggerLockVault(): Promise<void> {
+    clearFeedback();
+    try {
+      await onLockVault();
+    } catch (err) {
+      errorMsg = err instanceof Error ? err.message : String(err);
+    }
   }
 
   async function submitVaultSetup(): Promise<void> {
@@ -220,7 +256,7 @@
               type="button"
               class="vs-btn danger"
               disabled={busy}
-              onclick={() => void onDisconnectSync()}
+              onclick={() => void triggerDisconnect()}
             >
               Disconnect
             </button>
@@ -328,7 +364,7 @@
               type="button"
               class="vs-btn primary"
               disabled={busy}
-              onclick={() => void onLockVault()}
+              onclick={() => void triggerLockVault()}
             >
               鎖 Seal &amp; Lock Book Now
             </button>

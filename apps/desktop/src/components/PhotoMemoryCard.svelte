@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Attachment } from '../lib/bridge';
+  import { EDO_ASCII_ARTWORKS, type EdoArtId } from '../lib/edoArtCatalog';
   import {
     PHOTO_STYLE_META,
     nextPhotoStyle,
@@ -20,8 +21,17 @@
   let canvasEl: HTMLCanvasElement | undefined = $state();
   let style = $derived(parsePhotoStyle(attachment.ascii_payload));
 
+  function resolveSafePhotoSrc(raw: string | null): string | null {
+    if (!raw) return null;
+    if (raw.startsWith('data:image/')) return raw;
+    if (raw in EDO_ASCII_ARTWORKS) {
+      return EDO_ASCII_ARTWORKS[raw as EdoArtId].coverAsciiUrl;
+    }
+    return null;
+  }
+
   $effect(() => {
-    const src = attachment.blob_ref;
+    const src = resolveSafePhotoSrc(attachment.blob_ref);
     const currentStyle = style;
     const canvas = canvasEl;
     if (!src || !canvas) return;

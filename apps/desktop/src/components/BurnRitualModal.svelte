@@ -22,13 +22,17 @@
   ]);
   let timer: ReturnType<typeof setInterval> | null = null;
   let localHardWipe = $state(false);
+  let burning = $state(false);
 
   $effect(() => {
     if (open) {
       progress = 0;
       holding = false;
+      burning = false;
       localHardWipe = hardWipe;
       void refreshFrame(0);
+    } else {
+      stopHold();
     }
   });
 
@@ -42,16 +46,26 @@
   }
 
   function startHold(): void {
-    if (holding) return;
+    if (holding || burning) return;
     holding = true;
-    timer = setInterval(async () => {
+    timer = setInterval(() => {
+      if (!holding || burning) return;
       progress = Math.min(1, progress + 0.08);
-      await refreshFrame(progress);
       if (progress >= 1) {
+        burning = true;
         stopHold();
-        await onConfirmBurn(localHardWipe);
-        onClose();
+        void (async () => {
+          try {
+            await refreshFrame(1);
+            await onConfirmBurn(localHardWipe);
+            onClose();
+          } finally {
+            burning = false;
+          }
+        })();
+        return;
       }
+      void refreshFrame(progress);
     }, 95);
   }
 
@@ -61,7 +75,7 @@
       clearInterval(timer);
       timer = null;
     }
-    if (progress < 1) {
+    if (progress < 1 && !burning) {
       progress = 0;
       void refreshFrame(0);
     }
@@ -71,6 +85,8 @@
     if (timer) clearInterval(timer);
   });
 </script>
+
+<svelte:window onblur={stopHold} />
 
 {#if open}
   <div class="burn-backdrop" role="dialog" aria-modal="true" aria-label="Impermanence Burn Ritual">
@@ -99,6 +115,7 @@
         onpointerdown={startHold}
         onpointerup={stopHold}
         onpointerleave={stopHold}
+        onpointercancel={stopHold}
       >
         <span class="b-fill" style="width: {Math.round(progress * 100)}%;"></span>
         <span class="b-label">

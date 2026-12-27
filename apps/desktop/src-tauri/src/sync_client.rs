@@ -101,22 +101,53 @@ pub fn build_status(store: &JournalStore, vault_unlocked: bool) -> Result<VaultS
     })
 }
 
+const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
+const MAX_PUSH_ROUNDS: usize = 50;
+
+fn is_loopback_host(host: &str) -> bool {
+    matches!(
+        host,
+        "localhost" | "127.0.0.1" | "::1" | "[::1]" | "10.0.2.2"
+    )
+}
+
 fn normalize_server_url(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim().trim_end_matches('/');
-    if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) {
-        return Err("server URL must start with http:// or https://".to_string());
+    let parsed = reqwest::Url::parse(trimmed)
+        .map_err(|_| "server URL must be a valid http:// or https:// URL".to_string())?;
+    match parsed.scheme() {
+        "https" => Ok(trimmed.to_string()),
+        "http" => {
+            let host = parsed.host_str().unwrap_or("");
+            if is_loopback_host(host) {
+                Ok(trimmed.to_string())
+            } else {
+                Err(
+                    "remote sync servers must use https:// (http:// is allowed only for localhost)"
+                        .to_string(),
+                )
+            }
+        }
+        _ => Err("server URL must start with https:// (or http://localhost)".to_string()),
     }
-    Ok(trimmed.to_string())
 }
 
 async fn parse_response_or_error<T: serde::de::DeserializeOwned>(
-    res: reqwest::Response,
+    mut res: reqwest::Response,
 ) -> Result<T, String> {
     let status = res.status();
-    let text = res
-        .text()
+    let mut buf = Vec::new();
+    while let Some(chunk) = res
+        .chunk()
         .await
-        .map_err(|e| format!("network read error: {e}"))?;
+        .map_err(|e| format!("network read error: {e}"))?
+    {
+        if buf.len().saturating_add(chunk.len()) > MAX_RESPONSE_BYTES {
+            return Err("sync server response exceeded maximum allowed size".to_string());
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    let text = String::from_utf8(buf).map_err(|e| format!("invalid UTF-8 response: {e}"))?;
     if !status.is_success() {
         if let Ok(err_body) = serde_json::from_str::<ApiErrorBody>(&text) {
             return Err(err_body.error);
@@ -216,16 +247,23 @@ pub async fn upload_remote_vault_header(
     Ok(())
 }
 
-pub fn init_local_vault(
-    store: &mut JournalStore,
+pub fn create_local_vault_in_memory(
     passphrase: &str,
 ) -> Result<(VaultHeader, String, VaultSession), String> {
     let (header, recovery, session) =
         VaultHeader::create(passphrase, KdfParams::PRODUCTION).map_err(|e| e.to_string())?;
+    Ok((header, recovery.as_str().to_string(), session))
+}
+
+pub fn init_local_vault(
+    store: &mut JournalStore,
+    passphrase: &str,
+) -> Result<(VaultHeader, String, VaultSession), String> {
+    let (header, recovery, session) = create_local_vault_in_memory(passphrase)?;
     store
         .save_vault_header(&header)
         .map_err(|e| e.to_string())?;
-    Ok((header, recovery.as_str().to_string(), session))
+    Ok((header, recovery, session))
 }
 
 pub fn save_sync_credentials(
@@ -317,16 +355,16 @@ pub async fn execute_sync_round(
     store_mutex: &std::sync::Mutex<JournalStore>,
     vault_mutex: &std::sync::Mutex<Option<VaultSession>>,
 ) -> Result<SyncRunResult, String> {
-    let (base_url, token, device_id, envelopes_to_push) = {
+    let (base_url, token, device_id) = {
         let mut store = store_mutex
             .lock()
             .map_err(|_| "store lock poisoned".to_string())?;
         let vault_guard = vault_mutex
             .lock()
             .map_err(|_| "vault lock poisoned".to_string())?;
-        let Some(vault) = vault_guard.as_ref() else {
+        if vault_guard.is_none() {
             return Err("unlock your vault passphrase before syncing".to_string());
-        };
+        }
         let Some(base_url) = store.get_meta(META_SERVER_URL).map_err(|e| e.to_string())? else {
             return Err("sync server is not connected".to_string());
         };
@@ -337,14 +375,28 @@ pub async fn execute_sync_round(
             return Err("sync access token missing — sign in again".to_string());
         };
         let device_id: DeviceId = get_or_create_device_id(&mut store).map_err(|e| e.to_string())?;
-        let envelopes =
-            prepare_sync_push(&store, vault, device_id, 200).map_err(|e| e.to_string())?;
-        (base_url, token, device_id, envelopes)
+        (base_url, token, device_id)
     };
 
     let mut pushed = 0usize;
     let mut latest_seq = 0i64;
-    if !envelopes_to_push.is_empty() {
+    for _ in 0..MAX_PUSH_ROUNDS {
+        let envelopes_to_push = {
+            let store = store_mutex
+                .lock()
+                .map_err(|_| "store lock poisoned".to_string())?;
+            let vault_guard = vault_mutex
+                .lock()
+                .map_err(|_| "vault lock poisoned".to_string())?;
+            let Some(vault) = vault_guard.as_ref() else {
+                return Err("vault locked during sync".to_string());
+            };
+            prepare_sync_push(&store, vault, device_id, 200).map_err(|e| e.to_string())?
+        };
+        if envelopes_to_push.is_empty() {
+            break;
+        }
+        let batch_len = envelopes_to_push.len();
         let res = http
             .post(format!("{base_url}/v1/sync/push"))
             .bearer_auth(&token)
@@ -355,8 +407,8 @@ pub async fn execute_sync_round(
             .await
             .map_err(|e| format!("sync push failed: {e}"))?;
         let ack: SyncPushResponse = parse_response_or_error(res).await?;
-        pushed = ack.accepted_op_ids.len();
-        latest_seq = ack.latest_seq;
+        pushed += ack.accepted_op_ids.len();
+        latest_seq = latest_seq.max(ack.latest_seq);
 
         let mut store = store_mutex
             .lock()
@@ -364,6 +416,9 @@ pub async fn execute_sync_round(
         store
             .mark_outbox_synced(&ack.accepted_op_ids)
             .map_err(|e| e.to_string())?;
+        if batch_len < 200 || ack.accepted_op_ids.is_empty() {
+            break;
+        }
     }
 
     let (total_pulled, total_applied, pull_seq) =
@@ -374,9 +429,15 @@ pub async fn execute_sync_round(
         let mut store = store_mutex
             .lock()
             .map_err(|_| "store lock poisoned".to_string())?;
-        store
-            .set_meta(META_LAST_SYNC_AT, &Utc::now().to_rfc3339())
+        // Ensure sync was not disconnected while this round was in flight.
+        let current_token = store
+            .get_meta(META_ACCESS_TOKEN)
             .map_err(|e| e.to_string())?;
+        if current_token.as_deref() == Some(token.as_str()) {
+            store
+                .set_meta(META_LAST_SYNC_AT, &Utc::now().to_rfc3339())
+                .map_err(|e| e.to_string())?;
+        }
         let unlocked = vault_mutex
             .lock()
             .map_err(|_| "vault lock poisoned".to_string())?

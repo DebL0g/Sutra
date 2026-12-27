@@ -67,6 +67,7 @@ export class LiveSyncWatcher {
       this.ws = socket;
 
       socket.onopen = () => {
+        if (this.ws !== socket || this.disposed) return;
         this.wsEverOpened = true;
         this.wsFailures = 0;
         this.backoffMs = 2000;
@@ -75,6 +76,7 @@ export class LiveSyncWatcher {
       };
 
       socket.onmessage = () => {
+        if (this.ws !== socket || this.disposed) return;
         this.onDelta();
       };
 
@@ -83,6 +85,7 @@ export class LiveSyncWatcher {
       };
 
       socket.onclose = () => {
+        if (this.ws !== socket) return;
         this.ws = null;
         if (this.disposed || !this.url) {
           this.onStateChange?.(false);
@@ -102,6 +105,9 @@ export class LiveSyncWatcher {
 
         const delay = this.backoffMs;
         this.backoffMs = Math.min(20_000, this.backoffMs * 2);
+        if (this.reconnectTimer) {
+          clearTimeout(this.reconnectTimer);
+        }
         this.reconnectTimer = setTimeout(() => this.openSocket(), delay);
       };
     } catch {
@@ -120,6 +126,9 @@ export class LiveSyncWatcher {
     }
     if (this.ws) {
       try {
+        this.ws.onopen = null;
+        this.ws.onmessage = null;
+        this.ws.onerror = null;
         this.ws.onclose = null;
         this.ws.close();
       } catch {

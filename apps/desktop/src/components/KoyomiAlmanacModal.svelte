@@ -24,9 +24,13 @@
 
   let { open, books, items, onClose, onJumpToEntry, onSealTimeCapsule }: Props = $props();
 
-  const today = new Date();
-  let viewYear = $state(today.getFullYear());
-  let viewMonth = $state(today.getMonth()); // 0..11
+  function formatLocalDate(d = new Date()): string {
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
+  let todayKey = $state(formatLocalDate());
+  let viewYear = $state(new Date().getFullYear());
+  let viewMonth = $state(new Date().getMonth()); // 0..11
   let creatingCapsule = $state(false);
   let capsuleTitle = $state('');
   let capsuleBody = $state('');
@@ -34,6 +38,13 @@
   let capsuleBookId = $state('');
   let busy = $state(false);
   let exportNotice = $state<string | null>(null);
+  let exportNoticeTimer: ReturnType<typeof setTimeout> | null = null;
+
+  $effect(() => {
+    if (open) {
+      todayKey = formatLocalDate();
+    }
+  });
 
   function buildMarkdownExport(): string {
     const lines: string[] = [
@@ -86,10 +97,13 @@
     document.body.appendChild(a);
     a.click();
     a.remove();
-    URL.revokeObjectURL(url);
+    // Defer revocation so Chromium/WebView2 finishes reading the Blob asynchronously.
+    window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
     exportNotice = `Exported ${filename}`;
-    setTimeout(() => {
+    if (exportNoticeTimer) clearTimeout(exportNoticeTimer);
+    exportNoticeTimer = setTimeout(() => {
       exportNotice = null;
+      exportNoticeTimer = null;
     }, 3200);
   }
 
@@ -146,10 +160,12 @@
   }
 
   const byDate = $derived.by(() => {
-    const map = new Map<string, AlmanacItem>();
+    const map = new Map<string, AlmanacItem[]>();
     for (const item of items) {
       if (item.bundle.entry.burned_at || isSealed(item.bundle)) continue;
-      map.set(item.bundle.entry.entry_date, item);
+      const list = map.get(item.bundle.entry.entry_date) ?? [];
+      list.push(item);
+      map.set(item.bundle.entry.entry_date, list);
     }
     return map;
   });
@@ -165,11 +181,13 @@
   const moodDistribution = $derived.by(() => {
     const counts = new Map<string, number>();
     let total = 0;
-    for (const [dateKey, item] of byDate.entries()) {
+    for (const [dateKey, list] of byDate.entries()) {
       if (!dateKey.startsWith(monthPrefix)) continue;
-      const mood = moodFromEmotions(item.bundle.entry.emotions);
-      counts.set(mood.id, (counts.get(mood.id) ?? 0) + 1);
-      total++;
+      for (const item of list) {
+        const mood = moodFromEmotions(item.bundle.entry.emotions);
+        counts.set(mood.id, (counts.get(mood.id) ?? 0) + 1);
+        total++;
+      }
     }
     const segments: Array<{ mood: EverydayMood; count: number; pct: number }> = [];
     for (const mood of EVERYDAY_MOODS) {
@@ -188,21 +206,21 @@
       day: number | null;
       dateKey: string | null;
       matched: AlmanacItem | null;
+      count: number;
       mood: EverydayMood | null;
     }> = [];
     for (let i = 0; i < firstDow; i++) {
-      cells.push({ day: null, dateKey: null, matched: null, mood: null });
+      cells.push({ day: null, dateKey: null, matched: null, count: 0, mood: null });
     }
     for (let d = 1; d <= totalDays; d++) {
       const dateKey = `${viewYear}-${String(viewMonth + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-      const matched = byDate.get(dateKey) ?? null;
+      const list = byDate.get(dateKey) ?? [];
+      const matched = list.length > 0 ? list[list.length - 1] : null;
       const mood = matched ? moodFromEmotions(matched.bundle.entry.emotions) : null;
-      cells.push({ day: d, dateKey, matched, mood });
+      cells.push({ day: d, dateKey, matched, count: list.length, mood });
     }
     return cells;
   });
-
-  const todayKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
 
   function prevMonth(): void {
     playPaperTurnSound();

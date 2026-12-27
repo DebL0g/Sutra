@@ -24,10 +24,10 @@ use sutra_core::{
 };
 use sutra_protocol::{BookId, EntryId};
 use sync_client::{
-    authenticate_with_server, build_status, execute_sync_round, fetch_remote_vault_header,
-    init_local_vault, save_sync_credentials, upload_remote_vault_header, SyncConnectRequest,
-    SyncConnectResponse, SyncRunResult, VaultSetupResponse, VaultSyncStatus, META_ACCESS_TOKEN,
-    META_ACCOUNT_HANDLE, META_LAST_SYNC_AT, META_SERVER_URL,
+    authenticate_with_server, build_status, create_local_vault_in_memory, execute_sync_round,
+    fetch_remote_vault_header, init_local_vault, save_sync_credentials, upload_remote_vault_header,
+    SyncConnectRequest, SyncConnectResponse, SyncRunResult, VaultSetupResponse, VaultSyncStatus,
+    META_ACCESS_TOKEN, META_ACCOUNT_HANDLE, META_LAST_SYNC_AT, META_SERVER_URL,
 };
 use tauri::{Manager, State};
 use uuid::Uuid;
@@ -35,6 +35,7 @@ use uuid::Uuid;
 struct AppState {
     store: Mutex<JournalStore>,
     vault: Mutex<Option<VaultSession>>,
+    sync_gate: tauri::async_runtime::Mutex<()>,
     http: Client,
 }
 
@@ -80,6 +81,26 @@ fn lock_store<'a>(
         .store
         .lock()
         .map_err(|_| "internal state lock poisoned".to_string())
+}
+
+fn require_vault_unlocked(state: &State<'_, AppState>, store: &JournalStore) -> Result<(), String> {
+    let vault_initialized = store
+        .load_vault_header()
+        .map_err(|e| e.to_string())?
+        .is_some();
+    if !vault_initialized {
+        return Ok(());
+    }
+    let unlocked = state
+        .vault
+        .lock()
+        .map_err(|_| "vault lock poisoned".to_string())?
+        .is_some();
+    if unlocked {
+        Ok(())
+    } else {
+        Err("vault is locked — unlock with your passphrase first".to_string())
+    }
 }
 
 fn seed_initial_shelf_if_empty(store: &mut JournalStore) -> Result<(), String> {
@@ -204,6 +225,7 @@ fn list_books(state: State<'_, AppState>) -> Result<Vec<Book>, String> {
 #[tauri::command]
 fn create_book(state: State<'_, AppState>, req: CreateBookRequest) -> Result<Book, String> {
     let mut store = lock_store(&state)?;
+    require_vault_unlocked(&state, &store)?;
     let existing = store.list_books(true).map_err(|e| e.to_string())?;
     let mut book = Book::new(req.title, req.subtitle, req.theme, req.cover_fabric)
         .map_err(|e| e.to_string())?;
@@ -232,6 +254,7 @@ fn update_book_theme(
     theme: BookTheme,
 ) -> Result<Book, String> {
     let mut store = lock_store(&state)?;
+    require_vault_unlocked(&state, &store)?;
     let uuid = Uuid::parse_str(&book_id).map_err(|e| e.to_string())?;
     let mut book = store
         .get_book(BookId(uuid))
@@ -249,16 +272,22 @@ fn list_entries_for_book(
     book_id: String,
 ) -> Result<Vec<SpreadBundle>, String> {
     let store = lock_store(&state)?;
+    require_vault_unlocked(&state, &store)?;
     let uuid = Uuid::parse_str(&book_id).map_err(|e| e.to_string())?;
+    let now = Utc::now();
     let entries = store
-        .list_entries_for_book(BookId(uuid), Utc::now())
+        .list_entries_for_book(BookId(uuid), now)
         .map_err(|e| e.to_string())?;
     let mut bundles = Vec::with_capacity(entries.len());
     for entry in entries {
         let emotion_summary = analyze_emotion_blend(&entry.emotions);
-        let attachments = store
-            .list_attachments(entry.id)
-            .map_err(|e| e.to_string())?;
+        let attachments = if entry.is_time_capsule_locked(now) {
+            Vec::new()
+        } else {
+            store
+                .list_attachments(entry.id)
+                .map_err(|e| e.to_string())?
+        };
         bundles.push(SpreadBundle {
             entry,
             emotion_summary,
@@ -275,6 +304,7 @@ fn create_spread_entry(
     entry_date: Option<String>,
 ) -> Result<SpreadBundle, String> {
     let mut store = lock_store(&state)?;
+    require_vault_unlocked(&state, &store)?;
     let uuid = Uuid::parse_str(&book_id).map_err(|e| e.to_string())?;
     let date = match entry_date {
         Some(raw) => NaiveDate::parse_from_str(&raw, "%Y-%m-%d").map_err(|e| e.to_string())?,
@@ -298,16 +328,22 @@ fn save_spread_entry(
     mut entry: SpreadEntry,
 ) -> Result<SpreadBundle, String> {
     let mut store = lock_store(&state)?;
+    require_vault_unlocked(&state, &store)?;
     let now = Utc::now();
     entry.updated_at = now;
     entry.version = entry.version.saturating_add(1);
     store.upsert_entry(&entry, now).map_err(|e| e.to_string())?;
-    let emotion_summary = analyze_emotion_blend(&entry.emotions);
-    let attachments = store
-        .list_attachments(entry.id)
-        .map_err(|e| e.to_string())?;
+    let viewed = entry.view_at(now);
+    let emotion_summary = analyze_emotion_blend(&viewed.emotions);
+    let attachments = if viewed.is_time_capsule_locked(now) {
+        Vec::new()
+    } else {
+        store
+            .list_attachments(viewed.id)
+            .map_err(|e| e.to_string())?
+    };
     Ok(SpreadBundle {
-        entry,
+        entry: viewed,
         emotion_summary,
         attachments,
     })
@@ -319,6 +355,7 @@ fn add_attachment(
     req: AddAttachmentRequest,
 ) -> Result<Attachment, String> {
     let mut store = lock_store(&state)?;
+    require_vault_unlocked(&state, &store)?;
     let entry_uuid = Uuid::parse_str(&req.entry_id).map_err(|e| e.to_string())?;
     let attachment = Attachment {
         id: Uuid::now_v7(),
@@ -340,6 +377,7 @@ fn add_attachment(
 #[tauri::command]
 fn delete_attachment(state: State<'_, AppState>, attachment_id: String) -> Result<bool, String> {
     let mut store = lock_store(&state)?;
+    require_vault_unlocked(&state, &store)?;
     let uuid = Uuid::parse_str(&attachment_id).map_err(|e| e.to_string())?;
     store.delete_attachment(uuid).map_err(|e| e.to_string())
 }
@@ -359,6 +397,7 @@ fn burn_spread_entry(
     hard_wipe: bool,
 ) -> Result<bool, String> {
     let mut store = lock_store(&state)?;
+    require_vault_unlocked(&state, &store)?;
     let uuid = Uuid::parse_str(&entry_id).map_err(|e| e.to_string())?;
     store
         .burn_entry(EntryId(uuid), hard_wipe)
@@ -372,6 +411,7 @@ fn toggle_entry_bookmark(
     bookmarked: bool,
 ) -> Result<bool, String> {
     let mut store = lock_store(&state)?;
+    require_vault_unlocked(&state, &store)?;
     let uuid = Uuid::parse_str(&entry_id).map_err(|e| e.to_string())?;
     store
         .set_bookmark(EntryId(uuid), bookmarked)
@@ -385,6 +425,7 @@ fn search_entries(
     book_id: Option<String>,
 ) -> Result<Vec<SearchHit>, String> {
     let store = lock_store(&state)?;
+    require_vault_unlocked(&state, &store)?;
     let book_filter = match book_id {
         Some(raw) => Some(BookId(Uuid::parse_str(&raw).map_err(|e| e.to_string())?)),
         None => None,
@@ -431,8 +472,17 @@ fn set_book_window_mode(window: tauri::WebviewWindow, mode: WindowMode) {
         let new_phys_h = (target_h * scale).round() as i32;
         let center_x = pos.x + (size.width as i32) / 2;
         let center_y = pos.y + (size.height as i32) / 2;
-        let next_x = (center_x - new_phys_w / 2).max(16);
-        let next_y = (center_y - new_phys_h / 2).max(16);
+        let mut next_x = center_x - new_phys_w / 2;
+        let mut next_y = center_y - new_phys_h / 2;
+        if let Ok(Some(monitor)) = window.current_monitor() {
+            let area = monitor.work_area();
+            let min_x = area.position.x + 16;
+            let min_y = area.position.y + 16;
+            let max_x = (area.position.x + area.size.width as i32 - new_phys_w - 16).max(min_x);
+            let max_y = (area.position.y + area.size.height as i32 - new_phys_h - 16).max(min_y);
+            next_x = next_x.clamp(min_x, max_x);
+            next_y = next_y.clamp(min_y, max_y);
+        }
         let _ = window.set_position(tauri::PhysicalPosition::new(next_x, next_y));
     } else {
         let _ = window.center();
@@ -483,6 +533,13 @@ fn setup_vault_passphrase(
     passphrase: String,
 ) -> Result<VaultSetupResponse, String> {
     let mut store = lock_store(&state)?;
+    if store
+        .load_vault_header()
+        .map_err(|e| e.to_string())?
+        .is_some()
+    {
+        return Err("vault passphrase is already set — unlock it instead".to_string());
+    }
     let (_header, recovery_key, session) = init_local_vault(&mut store, &passphrase)?;
     {
         let mut vault_guard = state
@@ -545,6 +602,7 @@ async fn connect_sync_account(
     state: State<'_, AppState>,
     req: SyncConnectRequest,
 ) -> Result<SyncConnectResponse, String> {
+    let _sync_guard = state.sync_gate.lock().await;
     if req.vault_passphrase.chars().count() < 8 {
         return Err("vault passphrase must be at least 8 characters long".to_string());
     }
@@ -564,6 +622,15 @@ async fn connect_sync_account(
             })?;
         {
             let mut store = lock_store(&state)?;
+            let had_local_vault = store
+                .load_vault_header()
+                .map_err(|e| e.to_string())?
+                .is_some();
+            if !had_local_vault {
+                // Fresh device joining an existing remote vault: drop starter-seed outbox rows
+                // so default starter books do not duplicate inside the user's existing account.
+                let _ = store.clear_pending_outbox();
+            }
             store
                 .save_vault_header(&header)
                 .map_err(|e| e.to_string())?;
@@ -577,17 +644,18 @@ async fn connect_sync_account(
         *vault_guard = Some(session);
     } else {
         // First device linking this account — create or reuse local VaultHeader & upload opaque blob
-        let (header, session) = {
-            let mut store = lock_store(&state)?;
+        // BEFORE saving a brand-new header locally so network failures never lose the recovery key.
+        let (header, session, needs_local_save) = {
+            let store = lock_store(&state)?;
             if let Some(existing_header) = store.load_vault_header().map_err(|e| e.to_string())? {
                 let s = existing_header
                     .unlock_with_passphrase(&req.vault_passphrase)
                     .map_err(|e| e.to_string())?;
-                (existing_header, s)
+                (existing_header, s, false)
             } else {
-                let (h, rec, s) = init_local_vault(&mut store, &req.vault_passphrase)?;
+                let (h, rec, s) = create_local_vault_in_memory(&req.vault_passphrase)?;
                 newly_generated_recovery = Some(rec);
-                (h, s)
+                (h, s, true)
             }
         };
 
@@ -596,6 +664,11 @@ async fn connect_sync_account(
 
         {
             let mut store = lock_store(&state)?;
+            if needs_local_save {
+                store
+                    .save_vault_header(&header)
+                    .map_err(|e| e.to_string())?;
+            }
             save_sync_credentials(&mut store, &base_url, &auth_session)?;
             let _ = store.set_meta("sync_cursor_seq", "0");
             let _ = store.enqueue_full_snapshot_for_sync();
@@ -618,11 +691,13 @@ async fn connect_sync_account(
 
 #[tauri::command]
 async fn sync_now(state: State<'_, AppState>) -> Result<SyncRunResult, String> {
+    let _sync_guard = state.sync_gate.lock().await;
     execute_sync_round(&state.http, &state.store, &state.vault).await
 }
 
 #[tauri::command]
-fn disconnect_sync(state: State<'_, AppState>) -> Result<VaultSyncStatus, String> {
+async fn disconnect_sync(state: State<'_, AppState>) -> Result<VaultSyncStatus, String> {
+    let _sync_guard = state.sync_gate.lock().await;
     let mut store = lock_store(&state)?;
     let _ = store.delete_meta(META_SERVER_URL);
     let _ = store.delete_meta(META_ACCOUNT_HANDLE);
@@ -656,18 +731,17 @@ pub fn run() {
             let data_dir = app
                 .path()
                 .app_data_dir()
-                .unwrap_or_else(|_| std::env::temp_dir().join("sutra"));
-            if let Err(err) = std::fs::create_dir_all(&data_dir) {
-                eprintln!("[sutra] failed to create app data dir: {err}");
-            }
+                .map_err(|err| format!("failed to resolve SUTRA app data directory: {err}"))?;
+            std::fs::create_dir_all(&data_dir)
+                .map_err(|err| format!("failed to create SUTRA data directory: {err}"))?;
             let db_path = data_dir.join("sutra.db");
 
-            let mut store = JournalStore::open(&db_path)
-                .or_else(|err| {
-                    eprintln!("[sutra] falling back to in-memory SQLite store: {err}");
-                    JournalStore::open_in_memory()
-                })
-                .expect("initialize SUTRA SQLite store");
+            let mut store = JournalStore::open(&db_path).map_err(|err| {
+                format!(
+                    "failed to open SUTRA database at {} (refusing ephemeral fallback to prevent data loss): {err}",
+                    db_path.display()
+                )
+            })?;
             if let Err(err) = seed_initial_shelf_if_empty(&mut store) {
                 eprintln!("[sutra] initial shelf seed error: {err}");
             }
@@ -675,8 +749,10 @@ pub fn run() {
             app.manage(AppState {
                 store: Mutex::new(store),
                 vault: Mutex::new(None),
+                sync_gate: tauri::async_runtime::Mutex::new(()),
                 http: Client::builder()
                     .timeout(std::time::Duration::from_secs(20))
+                    .redirect(reqwest::redirect::Policy::none())
                     .build()
                     .expect("build reqwest client"),
             });

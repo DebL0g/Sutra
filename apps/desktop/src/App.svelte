@@ -39,7 +39,18 @@
   let currentIndex = $state(0);
   let coverArtOverrides = $state<Record<string, EdoArtId>>({});
   let saving = $state(false);
-  let saveTimer: ReturnType<typeof setTimeout> | null = null;
+  interface PendingSave {
+    timer: ReturnType<typeof setTimeout>;
+    entry: SpreadEntry;
+    seq: number;
+  }
+  const pendingSaves = new Map<string, PendingSave>();
+  const latestSaveSeq = new Map<string, number>();
+  let inflightSaves = 0;
+
+  function localDateKey(d = new Date()): string {
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
 
   let syncModalOpen = $state(false);
   let almanacOpen = $state(false);
@@ -90,27 +101,48 @@
     mouseY = 0;
   }
 
-  async function refreshAllBooksAndSpreads(): Promise<void> {
+  async function refreshAllBooksAndSpreads(preserveEntryId?: string | null): Promise<void> {
     const loadedBooks = await bridge.listBooks();
     books = loadedBooks;
+    if (isVaultLocked) {
+      bundles = [];
+      almanacItems = [];
+      currentIndex = 0;
+      if (loadedBooks.length > 0 && !activeBookId) {
+        activeBookId = loadedBooks[0].id;
+      }
+      return;
+    }
     if (loadedBooks.length > 0) {
       const targetId =
         activeBookId && loadedBooks.some((b) => b.id === activeBookId)
           ? activeBookId
           : loadedBooks[0].id;
       activeBookId = targetId;
-      await loadBookSpreads(targetId);
+      await loadBookSpreads(targetId, preserveEntryId);
     }
   }
 
-  async function loadBookSpreads(bookId: string): Promise<void> {
+  async function loadBookSpreads(bookId: string, preserveEntryId?: string | null): Promise<void> {
+    if (isVaultLocked) {
+      bundles = [];
+      currentIndex = 0;
+      return;
+    }
     let loaded = await bridge.listEntriesForBook(bookId);
     if (loaded.length === 0) {
-      const today = new Date().toISOString().slice(0, 10);
+      const today = localDateKey();
       const created = await bridge.createSpreadEntry(bookId, today);
       loaded = [created];
     }
     bundles = loaded;
+    if (preserveEntryId) {
+      const existingIdx = loaded.findIndex((item) => item.entry.id === preserveEntryId);
+      if (existingIdx >= 0) {
+        currentIndex = existingIdx;
+        return;
+      }
+    }
     let bestIdx = Math.max(0, loaded.length - 1);
     for (let i = loaded.length - 1; i >= 0; i--) {
       const e = loaded[i].entry;
@@ -122,6 +154,50 @@
       }
     }
     currentIndex = bestIdx;
+  }
+
+  async function commitPendingSave(entryId: string): Promise<void> {
+    const pending = pendingSaves.get(entryId);
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    pendingSaves.delete(entryId);
+    inflightSaves += 1;
+    saving = true;
+    try {
+      const saved = await bridge.saveSpreadEntry(pending.entry);
+      if (latestSaveSeq.get(entryId) === pending.seq) {
+        bundles = bundles.map((item) =>
+          item.entry.id === saved.entry.id
+            ? { ...saved, attachments: item.attachments.length > saved.attachments.length ? item.attachments : saved.attachments }
+            : item,
+        );
+      } else {
+        bundles = bundles.map((item) =>
+          item.entry.id === saved.entry.id
+            ? {
+                ...item,
+                entry: {
+                  ...item.entry,
+                  version: saved.entry.version,
+                  updated_at: saved.entry.updated_at,
+                },
+              }
+            : item,
+        );
+      }
+      vaultSyncStatus = await bridge.getVaultAndSyncStatus();
+      scheduleAutoPush();
+    } catch (err) {
+      errorBanner = err instanceof Error ? err.message : String(err);
+    } finally {
+      inflightSaves = Math.max(0, inflightSaves - 1);
+      saving = inflightSaves > 0 || pendingSaves.size > 0;
+    }
+  }
+
+  async function flushPendingSaves(): Promise<void> {
+    const ids = Array.from(pendingSaves.keys());
+    await Promise.all(ids.map((id) => commitPendingSave(id)));
   }
 
   async function refreshLiveSyncChannel(): Promise<void> {
@@ -168,20 +244,29 @@
   });
 
   onDestroy(() => {
+    void flushPendingSaves();
     if (autoPushTimer) clearTimeout(autoPushTimer);
     liveSyncWatcher?.dispose();
   });
 
   async function switchStageMode(next: StageMode): Promise<void> {
-    if (isVaultLocked && next === 'open') {
+    if (isVaultLocked && next !== 'closed') {
       syncModalOpen = true;
       return;
+    }
+    if (stageMode === 'open' && next !== 'open') {
+      await flushPendingSaves();
     }
     stageMode = next;
     await bridge.setBookWindowMode(next);
   }
 
   async function handleSelectBook(book: Book, openImmediately = false): Promise<void> {
+    if (isVaultLocked) {
+      syncModalOpen = true;
+      return;
+    }
+    await flushPendingSaves();
     activeBookId = book.id;
     await loadBookSpreads(book.id);
     await switchStageMode(openImmediately ? 'open' : 'closed');
@@ -195,19 +280,26 @@
     seal_inscription: string;
     coverArtId: EdoArtId;
   }): Promise<void> {
-    const created = await bridge.createBook({
-      title: req.title,
-      subtitle: req.subtitle,
-      theme: req.theme,
-      cover_fabric: req.cover_fabric,
-      seal_inscription: req.seal_inscription,
-    });
-    setBookCoverArt(created.id, req.coverArtId);
-    coverArtOverrides = { ...coverArtOverrides, [created.id]: req.coverArtId };
-    books = [...books, created];
-    activeBookId = created.id;
-    await loadBookSpreads(created.id);
-    await switchStageMode('closed');
+    try {
+      await flushPendingSaves();
+      const created = await bridge.createBook({
+        title: req.title,
+        subtitle: req.subtitle,
+        theme: req.theme,
+        cover_fabric: req.cover_fabric,
+        seal_inscription: req.seal_inscription,
+      });
+      setBookCoverArt(created.id, req.coverArtId);
+      coverArtOverrides = { ...coverArtOverrides, [created.id]: req.coverArtId };
+      books = [...books, created];
+      activeBookId = created.id;
+      await loadBookSpreads(created.id);
+      vaultSyncStatus = await bridge.getVaultAndSyncStatus();
+      scheduleAutoPush();
+      await switchStageMode('closed');
+    } catch (err) {
+      errorBanner = err instanceof Error ? err.message : String(err);
+    }
   }
 
   function handleChangeCoverArt(artId: EdoArtId): void {
@@ -221,34 +313,42 @@
     bundles = bundles.map((item) =>
       item.entry.id === plain.id ? { ...item, entry: plain } : item,
     );
+    const prev = pendingSaves.get(plain.id);
+    if (prev) clearTimeout(prev.timer);
+    const nextSeq = (latestSaveSeq.get(plain.id) ?? 0) + 1;
+    latestSaveSeq.set(plain.id, nextSeq);
     saving = true;
-    if (saveTimer) clearTimeout(saveTimer);
-    saveTimer = setTimeout(async () => {
-      try {
-        const saved = await bridge.saveSpreadEntry(plain);
-        bundles = bundles.map((item) => (item.entry.id === saved.entry.id ? saved : item));
-        vaultSyncStatus = await bridge.getVaultAndSyncStatus();
-        scheduleAutoPush();
-      } catch (err) {
-        errorBanner = err instanceof Error ? err.message : String(err);
-      } finally {
-        saving = false;
-      }
+    const timer = setTimeout(() => {
+      void commitPendingSave(plain.id);
     }, 320);
+    pendingSaves.set(plain.id, { timer, entry: plain, seq: nextSeq });
   }
 
   async function handleNewSpread(): Promise<void> {
     if (!activeBook) return;
-    const today = new Date().toISOString().slice(0, 10);
-    const created = await bridge.createSpreadEntry(activeBook.id, today);
-    bundles = [...bundles, created];
-    currentIndex = bundles.length - 1;
+    try {
+      await flushPendingSaves();
+      const today = localDateKey();
+      const created = await bridge.createSpreadEntry(activeBook.id, today);
+      bundles = [...bundles, created];
+      currentIndex = bundles.length - 1;
+      vaultSyncStatus = await bridge.getVaultAndSyncStatus();
+      scheduleAutoPush();
+    } catch (err) {
+      errorBanner = err instanceof Error ? err.message : String(err);
+    }
   }
 
   async function handleChangeTheme(nextTheme: BookTheme): Promise<void> {
     if (!activeBook) return;
-    const updated = await bridge.updateBookTheme(activeBook.id, nextTheme);
-    books = books.map((b) => (b.id === updated.id ? updated : b));
+    try {
+      const updated = await bridge.updateBookTheme(activeBook.id, nextTheme);
+      books = books.map((b) => (b.id === updated.id ? updated : b));
+      vaultSyncStatus = await bridge.getVaultAndSyncStatus();
+      scheduleAutoPush();
+    } catch (err) {
+      errorBanner = err instanceof Error ? err.message : String(err);
+    }
   }
 
   async function handleAddAttachment(req: {
@@ -259,39 +359,70 @@
     blob_ref: string | null;
     duration_ms: number | null;
   }): Promise<void> {
-    if (!currentEntry) return;
-    const created = await bridge.addAttachment({
-      entry_id: currentEntry.id,
-      ...req,
-    });
-    bundles = bundles.map((b) =>
-      b.entry.id === currentEntry.id
-        ? { ...b, attachments: [...b.attachments, created] }
-        : b,
-    );
+    const targetEntryId = currentEntry?.id;
+    if (!targetEntryId) return;
+    try {
+      const created = await bridge.addAttachment({
+        entry_id: targetEntryId,
+        ...req,
+      });
+      bundles = bundles.map((b) =>
+        b.entry.id === targetEntryId
+          ? { ...b, attachments: [...b.attachments, created] }
+          : b,
+      );
+      vaultSyncStatus = await bridge.getVaultAndSyncStatus();
+      scheduleAutoPush();
+    } catch (err) {
+      errorBanner = err instanceof Error ? err.message : String(err);
+    }
   }
 
   async function handleDeleteAttachment(attachmentId: string): Promise<void> {
-    if (!currentEntry) return;
-    await bridge.deleteAttachment(attachmentId);
-    bundles = bundles.map((b) =>
-      b.entry.id === currentEntry.id
-        ? { ...b, attachments: b.attachments.filter((a) => a.id !== attachmentId) }
-        : b,
-    );
+    const targetEntryId = currentEntry?.id;
+    if (!targetEntryId) return;
+    try {
+      await bridge.deleteAttachment(attachmentId);
+      bundles = bundles.map((b) =>
+        b.entry.id === targetEntryId
+          ? { ...b, attachments: b.attachments.filter((a) => a.id !== attachmentId) }
+          : b,
+      );
+      vaultSyncStatus = await bridge.getVaultAndSyncStatus();
+      scheduleAutoPush();
+    } catch (err) {
+      errorBanner = err instanceof Error ? err.message : String(err);
+    }
   }
 
   async function handleToggleBookmark(entryId: string, bookmarked: boolean): Promise<void> {
-    await bridge.toggleEntryBookmark(entryId, bookmarked);
-    bundles = bundles.map((b) =>
-      b.entry.id === entryId ? { ...b, entry: { ...b.entry, is_bookmarked: bookmarked } } : b,
-    );
+    try {
+      await bridge.toggleEntryBookmark(entryId, bookmarked);
+      bundles = bundles.map((b) =>
+        b.entry.id === entryId ? { ...b, entry: { ...b.entry, is_bookmarked: bookmarked } } : b,
+      );
+      vaultSyncStatus = await bridge.getVaultAndSyncStatus();
+      scheduleAutoPush();
+    } catch (err) {
+      errorBanner = err instanceof Error ? err.message : String(err);
+    }
   }
 
   async function handleBurnEntry(entryId: string, hardWipe: boolean): Promise<void> {
-    await bridge.burnSpreadEntry(entryId, hardWipe);
-    if (activeBook) {
-      await loadBookSpreads(activeBook.id);
+    try {
+      const pending = pendingSaves.get(entryId);
+      if (pending) {
+        clearTimeout(pending.timer);
+        pendingSaves.delete(entryId);
+      }
+      await bridge.burnSpreadEntry(entryId, hardWipe);
+      if (activeBook) {
+        await loadBookSpreads(activeBook.id);
+      }
+      vaultSyncStatus = await bridge.getVaultAndSyncStatus();
+      scheduleAutoPush();
+    } catch (err) {
+      errorBanner = err instanceof Error ? err.message : String(err);
     }
   }
 
@@ -312,23 +443,30 @@
 
   async function handleUnlockVault(secret: string, useRecovery: boolean): Promise<void> {
     syncBusy = true;
+    let shouldSync = false;
     try {
       vaultSyncStatus = await bridge.unlockVault(secret, useRecovery);
       syncModalOpen = false;
+      await refreshAllBooksAndSpreads();
       await refreshLiveSyncChannel();
-      if (vaultSyncStatus.sync_connected) {
-        void handleSyncNow().catch(() => {});
-      }
+      shouldSync = vaultSyncStatus.sync_connected;
     } finally {
       syncBusy = false;
+    }
+    if (shouldSync) {
+      void handleSyncNow().catch(() => {});
     }
   }
 
   async function handleLockVault(): Promise<void> {
     syncBusy = true;
     try {
+      await flushPendingSaves();
       vaultSyncStatus = await bridge.lockVault();
       liveSyncWatcher?.disconnect();
+      bundles = [];
+      almanacItems = [];
+      almanacOpen = false;
       syncModalOpen = false;
       await switchStageMode('closed');
     } finally {
@@ -339,10 +477,12 @@
   async function handleConnectSync(req: SyncConnectRequest): Promise<string | null> {
     syncBusy = true;
     try {
+      await flushPendingSaves();
+      const activeEntryId = currentEntry?.id ?? null;
       const res = await bridge.connectSyncAccount(req);
       vaultSyncStatus = res.status;
-      if (res.applied > 0) {
-        await refreshAllBooksAndSpreads();
+      if (res.applied > 0 || bundles.length === 0) {
+        await refreshAllBooksAndSpreads(activeEntryId);
       }
       await refreshLiveSyncChannel();
       return res.recovery_key;
@@ -352,12 +492,17 @@
   }
 
   async function handleSyncNow(): Promise<{ pushed: number; applied: number }> {
+    if (syncBusy) {
+      return { pushed: 0, applied: 0 };
+    }
     syncBusy = true;
     try {
+      await flushPendingSaves();
+      const activeEntryId = currentEntry?.id ?? null;
       const res = await bridge.syncNow();
       vaultSyncStatus = res.status;
       if (res.applied > 0) {
-        await refreshAllBooksAndSpreads();
+        await refreshAllBooksAndSpreads(activeEntryId);
       }
       return { pushed: res.pushed, applied: res.applied };
     } finally {
@@ -366,6 +511,10 @@
   }
 
   async function refreshAlmanac(): Promise<void> {
+    if (isVaultLocked) {
+      almanacItems = [];
+      return;
+    }
     const items: AlmanacItem[] = [];
     for (const b of books) {
       const list = await bridge.listEntriesForBook(b.id);
@@ -377,17 +526,29 @@
   }
 
   async function openAlmanac(): Promise<void> {
-    await refreshAlmanac();
-    almanacOpen = true;
+    if (isVaultLocked) {
+      syncModalOpen = true;
+      return;
+    }
+    try {
+      await flushPendingSaves();
+      await refreshAlmanac();
+      almanacOpen = true;
+    } catch (err) {
+      errorBanner = err instanceof Error ? err.message : String(err);
+    }
   }
 
   async function handleJumpFromAlmanac(bookId: string, entryId: string): Promise<void> {
+    if (isVaultLocked) {
+      syncModalOpen = true;
+      return;
+    }
     const target = books.find((b) => b.id === bookId);
     if (!target) return;
+    await flushPendingSaves();
     activeBookId = target.id;
-    await loadBookSpreads(target.id);
-    const idx = bundles.findIndex((b) => b.entry.id === entryId);
-    if (idx >= 0) currentIndex = idx;
+    await loadBookSpreads(target.id, entryId);
     await switchStageMode('open');
   }
 
@@ -397,19 +558,25 @@
     body: string;
     daysAhead: number;
   }): Promise<void> {
-    const today = new Date().toISOString().slice(0, 10);
-    const created = await bridge.createSpreadEntry(req.bookId, today);
-    const unlockAt = new Date(Date.now() + req.daysAhead * 86_400_000).toISOString();
-    await bridge.saveSpreadEntry({
-      ...created.entry,
-      title: req.title,
-      day_narrative: req.body,
-      time_capsule_unlock_at: unlockAt,
-      is_bookmarked: true,
-    });
-    await refreshAlmanac();
-    if (activeBookId === req.bookId) {
-      await loadBookSpreads(req.bookId);
+    try {
+      const today = localDateKey();
+      const created = await bridge.createSpreadEntry(req.bookId, today);
+      const unlockAt = new Date(Date.now() + req.daysAhead * 86_400_000).toISOString();
+      await bridge.saveSpreadEntry({
+        ...created.entry,
+        title: req.title,
+        day_narrative: req.body,
+        time_capsule_unlock_at: unlockAt,
+        is_bookmarked: true,
+      });
+      await refreshAlmanac();
+      if (activeBookId === req.bookId) {
+        await loadBookSpreads(req.bookId, currentEntry?.id ?? null);
+      }
+      vaultSyncStatus = await bridge.getVaultAndSyncStatus();
+      scheduleAutoPush();
+    } catch (err) {
+      errorBanner = err instanceof Error ? err.message : String(err);
     }
   }
 
